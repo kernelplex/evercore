@@ -5,6 +5,7 @@
 
 -- name: AddAggregateType :one 
 INSERT INTO aggregate_types (name) VALUES (sqlc.arg(aggregate_type_name)) 
+	ON CONFLICT (name) DO UPDATE SET name = excluded.name
 	RETURNING id;
 
 -- name: GetAggregateTypes :many
@@ -19,6 +20,7 @@ SELECT id FROM aggregate_types WHERE name=sqlc.arg(aggregate_type_name);
 
 -- name: AddEventType :one
 INSERT INTO event_types (name) VALUES(sqlc.arg(event_name))
+	ON CONFLICT (name) DO UPDATE SET name = excluded.name
 	RETURNING id;
 
 -- name: GetEventTypes :many
@@ -67,7 +69,7 @@ INSERT INTO events (aggregate_id, sequence, event_type_id, state, event_time, re
 
 
 -- name: GetEventsForAggregate :many
-SELECT sequence, et.name event_type, state, event_time, reference
+SELECT e.id, sequence, et.name event_type, state, event_time, reference
 FROM events e
 JOIN event_types AS et ON e.event_type_id = et.id
 WHERE e.aggregate_id = sqlc.arg(aggregate_id) AND sequence > sqlc.arg(after_sequence) 

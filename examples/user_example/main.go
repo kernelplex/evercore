@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log"
 	"time"
 
@@ -23,14 +24,11 @@ type UserState struct {
 	IsActive bool
 }
 
-//evercoregen:aggregate
 type UserAggregate struct {
 	evercore.StateAggregate[UserState]
 }
 
 // UserCreatedEvent represents the initial creation of a user
-//
-//evercoregen:state_event
 type UserCreatedEvent struct {
 	Username string
 	Email    string
@@ -38,8 +36,6 @@ type UserCreatedEvent struct {
 }
 
 // UserUpdatedEvent represents updates to a user
-//
-//evercoregen:state_event
 type UserUpdatedEvent struct {
 	Username *string
 	Email    *string
@@ -54,36 +50,61 @@ func main() {
 		log.Fatalf("Failed to connect to event store: %v", err)
 	}
 
-	// Run operations in a transaction
-	const username = "John"
-	const email = "john@example.com"
-	const isActive = true
-	user := UserAggregate{}
-	err = store.WithContext(context.Background(), func(etx evercore.EventStoreContext) error {
-		err := etx.CreateAggregateInto(&user)
+	registry := evercore.NewRegistry()
+	evercore.RegisterAggregate[UserAggregate](registry)
+	evercore.RegisterStateEvent[UserCreatedEvent](registry)
+	evercore.RegisterStateEvent[UserUpdatedEvent](registry)
+	store.SetRegistry(registry)
+
+	ctx := context.Background()
+	created := UserCreatedEvent{Username: "John", Email: "john@example.com", IsActive: true}
+
+	// Go infers int64 from the callback's return type.
+	userID, err := store.InContext(ctx, func(tx evercore.EventStoreContext) (int64, error) {
+		user, err := evercore.CreateWithKey[UserAggregate](tx, created.Email)
+		if err != nil {
+			return 0, err
+		}
+		if err := tx.Apply(user, created, evercore.WithReference("request-123")); err != nil {
+			return 0, err
+		}
+		return user.GetId(), nil
+	})
+	if err != nil {
+		log.Fatalf("Create user: %v", err)
+	}
+
+	// Load by natural key in a second transaction and update just the username.
+	updatedName := "John Smith"
+	changedAt := time.Now().UTC()
+	err = store.WithContext(ctx, func(tx evercore.EventStoreContext) error {
+		user, err := evercore.LoadByKey[UserAggregate](tx, created.Email)
 		if err != nil {
 			return err
 		}
-		createdEvent := evercore.NewStateEvent(UserCreatedEvent{
-			Username: username,
-			Email:    email,
-			IsActive: isActive,
-		})
-		err = etx.ApplyEventTo(&user, createdEvent, time.Now().UTC(), "")
-		return err
+		return tx.Apply(user, UserUpdatedEvent{Username: &updatedName},
+			evercore.WithEventTime(changedAt),
+			evercore.WithReference("request-124"))
 	})
-
 	if err != nil {
-		log.Fatalf("Transaction failed: %v", err)
+		log.Fatalf("Update user: %v", err)
 	}
 
-	if user.State.Username != username {
-		log.Fatalf("Expected username to be %s, got %s", username, user.State.Username)
+	// Replay the committed events into a fresh aggregate and return its state.
+	state, err := store.InReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyContext) (UserState, error) {
+		user, err := evercore.Load[UserAggregate](tx, userID)
+		if err != nil {
+			return UserState{}, err
+		}
+		return user.State, nil
+	})
+	if err != nil {
+		log.Fatalf("Load user: %v", err)
 	}
-	if user.State.Email != email {
-		log.Fatalf("Expected email to be %s, got %s", email, user.State.Email)
+	want := UserState(created)
+	want.Username = updatedName
+	if state != want {
+		log.Fatalf("Unexpected user state: %+v", state)
 	}
-	if user.State.IsActive != isActive {
-		log.Fatalf("Expected isActive to be %t, got %t", isActive, user.State.IsActive)
-	}
+	fmt.Printf("User %d: %s <%s> (active: %t)\n", userID, state.Username, state.Email, state.IsActive)
 }

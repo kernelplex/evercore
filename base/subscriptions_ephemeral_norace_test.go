@@ -1,5 +1,3 @@
-//go:build !race
-
 package evercore
 
 import (
@@ -9,9 +7,7 @@ import (
 )
 
 // This test validates StartEnd behavior for ephemeral subscriptions.
-// It is excluded under -race because the MemoryStorageEngine is not
-// concurrency-safe for simultaneous reads/writes.
-func TestRunEphemeralSubscription_StartEnd_SingleType_NoRace(t *testing.T) {
+func TestRunEphemeralSubscription_StartEnd_SingleType(t *testing.T) {
     store := NewEventStore(NewMemoryStorageEngine())
 
     // Seed: 2 created + shipped events

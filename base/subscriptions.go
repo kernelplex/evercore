@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,6 +34,13 @@ type StartFrom struct {
 
 // Options controls runtime behavior of a subscription runner.
 type Options struct {
+	// MaxRetries counts additional attempts for the same batch. Zero stops on the first error.
+	MaxRetries int
+	RetryDelay time.Duration
+	// DeadLetter handles the entire failed batch after retries. Returning nil
+	// acknowledges the batch. An error stops delivery without advancing.
+	DeadLetter func(context.Context, []SerializedEvent, error) error
+
 	BatchSize    int
 	PollInterval time.Duration
 	Lease        time.Duration
@@ -41,6 +50,8 @@ type Options struct {
 // ErrSubscriptionAlreadyOwned indicates the subscription could not be claimed
 // because another owner currently holds the lease.
 var ErrSubscriptionAlreadyOwned = errors.New("subscription already owned")
+
+var runnerID atomic.Uint64
 
 // RunSubscription ensures a durable subscription exists, claims a lease, and
 // processes events using handler with at-least-once semantics.
@@ -52,6 +63,9 @@ func (store *EventStore) RunSubscription(
 	opts Options,
 	handler func(context.Context, []SerializedEvent) error,
 ) error {
+	if opts.MaxRetries < 0 || opts.RetryDelay < 0 {
+		return errors.New("negative subscription retry setting")
+	}
 	if opts.BatchSize <= 0 {
 		opts.BatchSize = 100
 	}
@@ -63,13 +77,13 @@ func (store *EventStore) RunSubscription(
 	}
 	if opts.Owner == "" {
 		host, _ := os.Hostname()
-		opts.Owner = fmt.Sprintf("%s-%d", host, os.Getpid())
+		opts.Owner = fmt.Sprintf("%s-%d-%d", host, os.Getpid(), runnerID.Add(1))
 	}
 
 	// Resolve type IDs (nullable)
 	var aggTypeIdPtr *int64
 	if filter.AggregateType != "" {
-		id, err := store.getAggregateTypeId(nil, ctx, filter.AggregateType)
+		id, err := store.aggregateTypeID(ctx, filter.AggregateType)
 		if err != nil {
 			return fmt.Errorf("resolve aggregate type: %w", err)
 		}
@@ -80,7 +94,7 @@ func (store *EventStore) RunSubscription(
 	// For single event-type we set eventTypeId; multiple will be handled via join table
 	var eventTypeIds []int64
 	if len(filter.EventTypes) == 1 {
-		id, err := store.getEventTypeId(nil, ctx, filter.EventTypes[0])
+		id, err := store.eventTypeID(ctx, filter.EventTypes[0])
 		if err != nil {
 			return fmt.Errorf("resolve event type: %w", err)
 		}
@@ -88,7 +102,7 @@ func (store *EventStore) RunSubscription(
 	} else if len(filter.EventTypes) > 1 {
 		eventTypeIds = make([]int64, 0, len(filter.EventTypes))
 		for _, et := range filter.EventTypes {
-			id, err := store.getEventTypeId(nil, ctx, et)
+			id, err := store.eventTypeID(ctx, et)
 			if err != nil {
 				return fmt.Errorf("resolve event type '%s': %w", et, err)
 			}
@@ -167,6 +181,17 @@ func (store *EventStore) RunSubscription(
 		}
 	}
 
+	renew := func(ctx context.Context) error {
+		ok, err := store.storageEngine.RenewSubscription(nil, ctx, name, opts.Owner, opts.Lease)
+		if err != nil {
+			return fmt.Errorf("renew lease: %w", err)
+		}
+		if !ok {
+			return fmt.Errorf("%w: lease lost for %s", ErrSubscriptionAlreadyOwned, name)
+		}
+		return nil
+	}
+
 	// Main processing loop
 	ticker := time.NewTicker(opts.PollInterval)
 	defer ticker.Stop()
@@ -194,8 +219,8 @@ func (store *EventStore) RunSubscription(
 
 		if len(events) == 0 {
 			// idle; renew lease and wait
-			if _, err := store.storageEngine.RenewSubscription(nil, ctx, name, opts.Owner, opts.Lease); err != nil {
-				return fmt.Errorf("renew lease: %w", err)
+			if err := renew(ctx); err != nil {
+				return err
 			}
 			select {
 			case <-ctx.Done():
@@ -205,25 +230,85 @@ func (store *EventStore) RunSubscription(
 			}
 		}
 
-		// process batch
-		if err := handler(ctx, events); err != nil {
-			return fmt.Errorf("handler error: %w", err)
-		}
-
 		lastID := events[len(events)-1].EventID
-		// Ensure we advance the cursor even if the caller canceled ctx during handler.
-		// Use a short, bounded background context to persist the cursor update and lease.
-		persistCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if lastID > sub.LastEventID {
-			if err := store.storageEngine.AdvanceSubscriptionCursor(nil, persistCtx, sub.ID, lastID); err != nil {
-				return fmt.Errorf("advance cursor: %w", err)
-			}
+		if err := opts.deliver(ctx, events, handler, renew); err != nil {
+			return err
 		}
 
-		// renew lease proactively (best-effort)
-		if _, err := store.storageEngine.RenewSubscription(nil, persistCtx, name, opts.Owner, opts.Lease); err != nil {
-			return fmt.Errorf("renew lease: %w", err)
+		// A successful handler may have canceled ctx. Bound the final acknowledgement
+		// independently and verify ownership before moving the durable cursor.
+		persistCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = renew(persistCtx)
+		if err == nil && lastID > sub.LastEventID {
+			err = store.storageEngine.AdvanceSubscriptionCursor(nil, persistCtx, sub.ID, lastID)
+		}
+		cancel()
+		if err != nil {
+			return fmt.Errorf("acknowledge subscription: %w", err)
+		}
+	}
+}
+
+func (o Options) deliver(ctx context.Context, batch []SerializedEvent, handler func(context.Context, []SerializedEvent) error, renew func(context.Context) error) error {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		events := batch
+		if o.MaxRetries > 0 || o.DeadLetter != nil {
+			events = slices.Clone(batch)
+		}
+		cause := handler(ctx, events)
+		if cause == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if attempt == o.MaxRetries {
+			if o.DeadLetter == nil {
+				return fmt.Errorf("handler error: %w", cause)
+			}
+			if renew != nil {
+				if err := renew(ctx); err != nil {
+					return err
+				}
+			}
+			if err := o.DeadLetter(ctx, batch, cause); err != nil {
+				return fmt.Errorf("dead letter: %w (handler: %w)", err, cause)
+			}
+			return nil
+		}
+		if err := o.waitForRetry(ctx, renew); err != nil {
+			return err
+		}
+	}
+}
+
+// Renew during long backoffs so a delayed retry cannot silently take over
+// a batch that has already been claimed by a different runner.
+func (o Options) waitForRetry(ctx context.Context, renew func(context.Context) error) error {
+	delay := time.NewTimer(o.RetryDelay)
+	defer delay.Stop()
+	var ticks <-chan time.Time
+	if renew != nil {
+		ticker := time.NewTicker(max(time.Nanosecond, o.Lease/2))
+		defer ticker.Stop()
+		ticks = ticker.C
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticks:
+			if err := renew(ctx); err != nil {
+				return err
+			}
+		case <-delay.C:
+			if renew != nil {
+				return renew(ctx)
+			}
+			return nil
 		}
 	}
 }
@@ -244,6 +329,9 @@ func (store *EventStore) RunEphemeralSubscription(
 	opts Options,
 	handler func(context.Context, []SerializedEvent) error,
 ) error {
+	if opts.MaxRetries < 0 || opts.RetryDelay < 0 {
+		return errors.New("negative subscription retry setting")
+	}
 	if opts.BatchSize <= 0 {
 		opts.BatchSize = 100
 	}
@@ -254,7 +342,7 @@ func (store *EventStore) RunEphemeralSubscription(
 	// Resolve type IDs (nullable)
 	var aggTypeIdPtr *int64
 	if filter.AggregateType != "" {
-		id, err := store.getAggregateTypeId(nil, ctx, filter.AggregateType)
+		id, err := store.aggregateTypeID(ctx, filter.AggregateType)
 		if err != nil {
 			return fmt.Errorf("resolve aggregate type: %w", err)
 		}
@@ -264,7 +352,7 @@ func (store *EventStore) RunEphemeralSubscription(
 	var eventTypeIdPtr *int64
 	var multiTypeFilter map[string]bool
 	if len(filter.EventTypes) == 1 {
-		id, err := store.getEventTypeId(nil, ctx, filter.EventTypes[0])
+		id, err := store.eventTypeID(ctx, filter.EventTypes[0])
 		if err != nil {
 			return fmt.Errorf("resolve event type: %w", err)
 		}
@@ -351,8 +439,8 @@ func (store *EventStore) RunEphemeralSubscription(
 			continue
 		}
 
-		if err := handler(ctx, deliver); err != nil {
-			return fmt.Errorf("handler error: %w", err)
+		if err := opts.deliver(ctx, deliver, handler, nil); err != nil {
+			return err
 		}
 	}
 }

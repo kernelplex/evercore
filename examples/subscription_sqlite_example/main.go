@@ -34,13 +34,11 @@ type InvoiceAggregate struct {
 	evercore.StateAggregate[InvoiceState]
 }
 
-//evercoregen:state_event
 type InvoiceCreated struct {
 	Number string
 	Status string
 }
 
-//evercoregen:state_event
 type InvoicePaid struct{ Status string }
 
 func main() {
@@ -54,6 +52,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("connect: %v", err)
 	}
+
+	registry := evercore.NewRegistry()
+	evercore.RegisterAggregate[InvoiceAggregate](registry)
+	evercore.RegisterStateEvent[InvoiceCreated](registry)
+	evercore.RegisterStateEvent[InvoicePaid](registry)
+	store.SetRegistry(registry)
 
 	// Seed some events
 	err = store.WithContext(context.Background(), func(etx evercore.EventStoreContext) error {

@@ -3,6 +3,7 @@ package evercore
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"time"
 )
 
@@ -46,6 +47,7 @@ type EventStoreContext interface {
 	CreateAggregateInto(agg Aggregate) error
 	CreateAggregateWithKeyInto(agg Aggregate, naturalKey string) error
 	ChangeAggregateNaturalKey(id int64, naturalKey string) error
+	Apply(agg Aggregate, event any, options ...ApplyOption) error
 	ApplyEventTo(agg Aggregate, event EventState, time time.Time, reference string) error
 
 	Publish(*SerializedEvent)
@@ -54,11 +56,13 @@ type EventStoreContext interface {
 
 // Tracks information related to the current event store context.
 type EventStoreContextType struct {
-	capturedEvents EventSlice
-	snapshots      SnapshotSlice
-	Transaction    StorageEngineTxInfo
-	store          ContextOwner
-	context        context.Context
+	pendingEvents     NameIdMap
+	pendingAggregates NameIdMap
+	capturedEvents    EventSlice
+	snapshots         SnapshotSlice
+	Transaction       StorageEngineTxInfo
+	store             ContextOwner
+	context           context.Context
 }
 
 func newEventStoreReadonlyContextType(store ContextOwner, ctx context.Context) *EventStoreContextType {
@@ -76,11 +80,13 @@ func newEventStoreContextType(store ContextOwner,
 	ctx context.Context,
 	transaction StorageEngineTxInfo) *EventStoreContextType {
 	return &EventStoreContextType{
-		capturedEvents: make(EventSlice, 0, 5),
-		snapshots:      make(SnapshotSlice, 0, 5),
-		Transaction:    transaction,
-		store:          store,
-		context:        ctx,
+		capturedEvents:    make(EventSlice, 0, 5),
+		snapshots:         make(SnapshotSlice, 0, 5),
+		Transaction:       transaction,
+		pendingEvents:     make(NameIdMap),
+		pendingAggregates: make(NameIdMap),
+		store:             store,
+		context:           ctx,
 	}
 }
 
@@ -168,7 +174,7 @@ func (etx *EventStoreContextType) LoadStateInto(
 	if err != nil {
 		return err
 	}
-	err = applyState(state, agg)
+	err = etx.applyState(state, agg)
 	if err != nil {
 		return fmt.Errorf("failed to apply state in LoadStateInto: %w", err)
 	}
@@ -186,7 +192,7 @@ func (etx *EventStoreContextType) LoadStateByKeyInto(
 		return err
 	}
 
-	err = applyState(state, agg)
+	err = etx.applyState(state, agg)
 	if err != nil {
 		return fmt.Errorf("failed to apply state in LoadStateByKeyInto: %w", err)
 	}
@@ -253,7 +259,7 @@ func (etx *EventStoreContextType) ChangeAggregateNaturalKey(
 	return nil
 }
 
-func applyState(state *AggregateState, agg Aggregate) error {
+func (etx *EventStoreContextType) applyState(state *AggregateState, agg Aggregate) error {
 	var sequence int64 = 0
 	if state.Snapshot != nil {
 		err := agg.ApplySnapshot(state.Snapshot)
@@ -263,8 +269,12 @@ func applyState(state *AggregateState, agg Aggregate) error {
 		sequence = state.Snapshot.Sequence
 	}
 
+	decode := DecodeEvent
+	if r := etx.registryFor(agg); r != nil {
+		decode = r.DecodeEvent
+	}
 	for _, event := range state.Events {
-		_, decoded, err := DecodeEvent(event)
+		_, decoded, err := decode(event)
 		if err != nil {
 			return fmt.Errorf("failed to decode event in applyState: %w", err)
 		}
@@ -285,14 +295,25 @@ func (etx *EventStoreContextType) ApplyEventTo(
 	eventState EventState,
 	time time.Time,
 	reference string) error {
+	var name string
+	r := etx.registryFor(agg)
+	if r != nil {
+		name = r.names[eventValueType(reflect.TypeOf(eventState))]
+		if name == "" {
+			return fmt.Errorf("unregistered event %T", eventState)
+		}
+	}
 	err := agg.ApplyEventState(eventState, time, reference)
 	if err != nil {
 		return err
 	}
+	if r == nil {
+		name = eventState.GetEventType()
+	}
 	newSequence := agg.GetSequence() + 1
 	event := SerializedEvent{
 		AggregateId: agg.GetId(),
-		EventType:   eventState.GetEventType(),
+		EventType:   name,
 		State:       eventState.Serialize(),
 		Sequence:    newSequence,
 		Reference:   reference,
@@ -301,7 +322,7 @@ func (etx *EventStoreContextType) ApplyEventTo(
 	agg.SetSequence(newSequence)
 	etx.Publish(&event)
 
-	snapshotFrequency := agg.GetSnapshotFrequency()
+	snapshotFrequency := etx.store.snapshotFrequency(agg)
 	if snapshotFrequency > 0 && newSequence%snapshotFrequency == 0 {
 		snapshotState, err := agg.GetSnapshotState()
 		if err != nil {

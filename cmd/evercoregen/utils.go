@@ -89,25 +89,29 @@ func walkProject(moduleName string, config Config) (LocatedDirectives, error) {
 			return err
 		}
 		if info.IsDir() {
+			if path != "." {
+				for _, pattern := range config.ExcludeDirs {
+					if match, _ := doublestar.Match(pattern, info.Name()); match {
+						return filepath.SkipDir
+					}
+				}
+			}
 			return nil
 		}
 
-		if shouldProcessFile(path, config) {
+		if !strings.HasSuffix(path, "_test.go") && shouldProcessFile(path, config) {
 			filesProcessed++
 			newDirectives, err := processFile(path, moduleName)
 			if err != nil {
 				return err
 			}
 
-			// Merge new directives
-			for k, v := range newDirectives.Aggregates {
-				locatedDirectives.Aggregates[k] = v
-			}
-			for k, v := range newDirectives.StateEvents {
-				locatedDirectives.StateEvents[k] = v
-			}
-			for k, v := range newDirectives.Events {
-				locatedDirectives.Events[k] = v
+			for _, group := range []map[string]Directive{newDirectives.Aggregates, newDirectives.Events, newDirectives.StateEvents} {
+				for _, d := range group {
+					if err := locatedDirectives.add(d); err != nil {
+						return err
+					}
+				}
 			}
 		} else {
 			filesSkipped++

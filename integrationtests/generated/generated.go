@@ -3,53 +3,44 @@ package generated
 
 import (
 	"github.com/kernelplex/evercore/base"
-
-	events "github.com/kernelplex/evercore/integrationtests/generated/events"
-	"github.com/kernelplex/evercore/integrationtests/settings/settingsevents"
-	"github.com/kernelplex/evercore/integrationtests/user"
+	pkg0 "github.com/kernelplex/evercore/integrationtests/settings"
+	pkg1 "github.com/kernelplex/evercore/integrationtests/settings/settingsevents"
+	pkg2 "github.com/kernelplex/evercore/integrationtests/user"
 )
+
+// RegisterAll adds the discovered aggregates and events to r.
+func RegisterAll(r *evercore.Registry) {
+	evercore.RegisterAggregate[pkg0.SystemSettingsAggregate](r)
+	evercore.RegisterAggregate[pkg2.UserAggregate](r)
+	evercore.RegisterStateEvent[pkg2.UserCreatedEvent](r)
+	evercore.RegisterStateEvent[pkg2.UserUpdatedEvent](r)
+	evercore.RegisterEvent[pkg1.SettingUpdatedEvent](r)
+}
+
+var legacy = evercore.NewRegistry()
+
+func init() {
+	RegisterAll(legacy)
+	evercore.RegisterEventDecoder(StateEventDecoder, EventDecoder)
+}
 
 func StateEventDecoder(ev evercore.SerializedEvent) (evercore.EventState, error) {
 	switch ev.EventType {
-
-	// ================================================== 
-	// State Events
-	// ==================================================
-	case events.UserCreatedEventType:
-		eventState := user.UserCreatedEvent {}
-		err := evercore.DecodeEventStateTo(ev, &eventState)
-		if err != nil {
-			return nil, err
-		}
-		state := evercore.NewStateEvent(eventState)
-		return state, nil
-	case events.UserUpdatedEventType:
-		eventState := user.UserUpdatedEvent {}
-		err := evercore.DecodeEventStateTo(ev, &eventState)
-		if err != nil {
-			return nil, err
-		}
-		state := evercore.NewStateEvent(eventState)
-		return state, nil
+	case "UserCreatedEvent":
+		_, event, err := legacy.DecodeEvent(ev)
+		return event, err
+	case "UserUpdatedEvent":
+		_, event, err := legacy.DecodeEvent(ev)
+		return event, err
 	}
 	return nil, nil
 }
 
 func EventDecoder(ev evercore.SerializedEvent) (evercore.EventState, error) {
 	switch ev.EventType {
-	case events.SettingUpdatedEventType:
-		eventState := settingsevents.SettingUpdatedEvent {}
-		err := evercore.DecodeEventStateTo(ev, &eventState)
-		if err != nil {
-			return nil, err
-		}
-		return eventState, nil
+	case "SettingUpdatedEvent":
+		_, event, err := legacy.DecodeEvent(ev)
+		return event, err
 	}
 	return nil, nil
-}
-
-func init() {
-	evercore.RegisterEventDecoder(
-		StateEventDecoder,
-		EventDecoder)
 }

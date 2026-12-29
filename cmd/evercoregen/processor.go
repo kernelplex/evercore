@@ -2,128 +2,83 @@ package main
 
 import (
 	"fmt"
-	"os"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
-	"regexp"
 	"strings"
-	"unicode"
 )
 
-func processFile(filePath string, moduleName string) (*LocatedDirectives, error) {
-	locatedDirectives := NewLocatedDirectives()
-
-	contents, err := os.ReadFile(filePath)
+func processFile(filePath, moduleName string) (*LocatedDirectives, error) {
+	result := NewLocatedDirectives()
+	fs := token.NewFileSet()
+	file, err := parser.ParseFile(fs, filePath, nil, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, err
 	}
-
-	fileContent := string(contents)
-	lines := strings.Split(fileContent, "\n")
-
-	pkgName := extractPackageName(lines)
-	if pkgName == "" {
-		return nil, fmt.Errorf("%s: no package declaration found", filePath)
-	}
-
-	for lineIndex, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		re := regexp.MustCompile(`^\s*//\s*evercore\s*:\s*([a-zA-Z0-9-]+)\s*$`)
-		matches := re.FindStringSubmatch(trimmed)
-
-		if len(matches) > 1 {
-			directive := matches[1]
-			if err := validateDirective(directive, filePath, lineIndex+1); err != nil {
-				return nil, &ErrFileProcessing{
-					FilePath: filePath,
-					Err:      err,
-				}
+	docs := map[*ast.CommentGroup]*ast.TypeSpec{}
+	for _, decl := range file.Decls {
+		g, ok := decl.(*ast.GenDecl)
+		if !ok || g.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range g.Specs {
+			t := spec.(*ast.TypeSpec)
+			if t.Doc != nil {
+				docs[t.Doc] = t
 			}
-
-			nextLine := findNextNonEmptyLine(lines, lineIndex+1)
-			structName, err := extractStructName(nextLine, filePath)
-			if err != nil {
-				return nil, &ErrFileProcessing{
-					FilePath: filePath,
-					Err:      err,
-				}
-			}
-
-			pkgPath := filepath.Join(moduleName, filepath.Dir(filePath))
-			pkgPath = filepath.ToSlash(pkgPath)
-
-			directiveObj := Directive{
-				Type:        DirectiveType(directive),
-				Struct:      structName,
-				FilePath:    filePath,
-				Package:     pkgPath,
-				PackageName: pkgName,
-				Line:        lineIndex + 1,
-			}
-
-			switch directive {
-			case string(DirectiveAggregate):
-				locatedDirectives.Aggregates[structName] = directiveObj
-			case string(DirectiveStateEvent):
-				locatedDirectives.StateEvents[structName] = directiveObj
-			case string(DirectiveEvent):
-				locatedDirectives.Events[structName] = directiveObj
+			if len(g.Specs) == 1 && g.Doc != nil {
+				docs[g.Doc] = t
 			}
 		}
 	}
-
-	return &locatedDirectives, nil
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			if !strings.HasPrefix(comment.Text, "//") {
+				continue
+			}
+			prefix, raw, found := strings.Cut(strings.TrimSpace(comment.Text[2:]), ":")
+			if !found || strings.TrimSpace(prefix) != "evercore" {
+				continue
+			}
+			line := fs.Position(comment.Pos()).Line
+			kind := strings.TrimSpace(raw)
+			if err := validateDirective(kind, filePath, line); err != nil {
+				return nil, err
+			}
+			spec := docs[group]
+			if spec == nil || !spec.Name.IsExported() || spec.TypeParams != nil || file.Name.Name == "main" {
+				return nil, fmt.Errorf("%s:%d: evercore directive requires an exported, non-generic struct in an importable package", filePath, line)
+			}
+			if _, ok := spec.Type.(*ast.StructType); !ok {
+				return nil, fmt.Errorf("%s:%d: expected struct", filePath, line)
+			}
+			d := Directive{Type: DirectiveType(kind), Struct: spec.Name.Name, FilePath: filePath, Package: filepath.ToSlash(filepath.Join(moduleName, filepath.Dir(filePath))), PackageName: file.Name.Name, Line: line}
+			if err := result.add(d); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &result, nil
 }
 
-func extractPackageName(lines []string) string {
-	for _, line := range lines {
-		if strings.HasPrefix(line, "package ") {
-			parts := strings.Fields(line)
-			if len(parts) >= 2 {
-				return parts[1]
-			}
-		}
+func (l *LocatedDirectives) add(d Directive) error {
+	target := l.Events
+	if d.Type == DirectiveAggregate {
+		target = l.Aggregates
+	} else if d.Type == DirectiveStateEvent {
+		target = l.StateEvents
 	}
-	return ""
-}
-
-func findNextNonEmptyLine(lines []string, start int) string {
-	for j := start; j < len(lines); j++ {
-		line := strings.TrimSpace(lines[j])
-		if line != "" {
-			return line
-		}
+	old, exists := target[d.Struct]
+	if !exists && d.Type == DirectiveEvent {
+		old, exists = l.StateEvents[d.Struct]
 	}
-	return ""
-}
-
-func extractStructName(line string, filePath string) (string, error) {
-	typeRe := regexp.MustCompile(`^type\s+([a-zA-Z0-9_]+)\s+struct\b`)
-	matches := typeRe.FindStringSubmatch(line)
-	if len(matches) < 2 {
-		return "", &ErrInvalidStructDefinition{
-			FilePath: filePath,
-			Content:  line,
-		}
+	if !exists && d.Type == DirectiveStateEvent {
+		old, exists = l.Events[d.Struct]
 	}
-
-	if !isValidGoIdentifier(matches[1]) {
-		return "", &ErrInvalidStructDefinition{
-			FilePath: filePath,
-			Content:  line,
-		}
+	if exists {
+		return fmt.Errorf("%s:%d: duplicate %s (previously %s:%d)", d.FilePath, d.Line, d.Struct, old.FilePath, old.Line)
 	}
-	return matches[1], nil
-}
-
-func isValidGoIdentifier(name string) bool {
-	if len(name) == 0 {
-		return false
-	}
-
-	for i, c := range name {
-		if !unicode.IsLetter(c) && c != '_' && (i == 0 || !unicode.IsDigit(c)) {
-			return false
-		}
-	}
-	return true
+	target[d.Struct] = d
+	return nil
 }

@@ -3,7 +3,8 @@ package evercore
 import (
 	"context"
 	"fmt"
-	"log/slog"
+	"maps"
+	"sync"
 	"time"
 )
 
@@ -12,6 +13,9 @@ var zeroTime time.Time
 
 // EventStore is the main entry point for interacting with the event store.
 type EventStore struct {
+	registry            *Registry
+	snapshots           *SnapshotPolicy
+	cacheMu             sync.RWMutex
 	storageEngine       StorageEngine
 	eventTypeLookup     map[string]int64
 	aggregateTypeLookup map[string]int64
@@ -19,6 +23,8 @@ type EventStore struct {
 
 // Methods for the EventStoreContext uses.
 type ContextOwner interface {
+	eventRegistry() *Registry
+	snapshotFrequency(Aggregate) int64
 	newAggregate(stx *EventStoreContextType, aggregateType string) (int64, error)
 	newAggregateWithKey(stx *EventStoreContextType, aggregateType string, naturalKey string) (int64, error)
 	getAggregateIdByKey(stx *EventStoreContextType, aggregateType string, naturalKey string) (int64, error)
@@ -82,7 +88,7 @@ func (store *EventStore) InContext[T any](ctx context.Context, exec contextFuncR
 	}
 
 	// Write events to storage engine
-	err = store.SaveState(context.context, transaction, context.capturedEvents, context.snapshots)
+	err = store.saveState(context.context, transaction, context.capturedEvents, context.snapshots, context.pendingEvents)
 	if err != nil {
 		return result, fmt.Errorf("failed to save state in InContext: %w", err)
 	}
@@ -90,6 +96,7 @@ func (store *EventStore) InContext[T any](ctx context.Context, exec contextFuncR
 	if err != nil {
 		return result, fmt.Errorf("failed to commit transaction in InContext: %w", err)
 	}
+	store.cacheTypes(context.pendingAggregates, context.pendingEvents)
 	return result, nil
 }
 
@@ -113,9 +120,13 @@ func (store *EventStore) WithContext(ctx context.Context, exec contextFunc) erro
 // that happened during the context.
 func (store *EventStore) SaveState(ctx context.Context, tx StorageEngineTxInfo, events EventSlice, snapshots SnapshotSlice) error {
 
+	return store.saveState(ctx, tx, events, snapshots, make(NameIdMap))
+}
+
+func (store *EventStore) saveState(ctx context.Context, tx StorageEngineTxInfo, events EventSlice, snapshots SnapshotSlice, pending NameIdMap) error {
 	var storageEvents = make([]StorageEngineEvent, 0, len(events))
 	for _, event := range events {
-		eventTypeId, err := store.getEventTypeId(tx, ctx, event.EventType)
+		eventTypeId, err := store.resolveType(tx, ctx, event.EventType, store.eventTypeLookup, pending, store.storageEngine.GetEventTypeId)
 		if err != nil {
 			return fmt.Errorf("failed to get event type ID in SaveState: %w", err)
 		}
@@ -135,6 +146,12 @@ func (store *EventStore) SaveState(ctx context.Context, tx StorageEngineTxInfo, 
 		storageEvents = append(storageEvents, storageEvent)
 	}
 
+	if policy := store.snapshots; policy != nil && policy.Version != 0 && len(snapshots) > 0 {
+		snapshots = append(SnapshotSlice(nil), snapshots...)
+		for i := range snapshots {
+			snapshots[i].State = policy.encode(snapshots[i].State)
+		}
+	}
 	return store.storageEngine.WriteState(tx, ctx, storageEvents, snapshots)
 }
 
@@ -149,86 +166,107 @@ func (store *EventStore) SaveState(ctx context.Context, tx StorageEngineTxInfo, 
 // Should be called as early as possible in application startup.
 func (store *EventStore) Warmup(ctx context.Context, knownAggregateTypes []string, knownEventTypes []string) error {
 
-	// Early return if we already have event types and aggregate types
-	if len(store.eventTypeLookup) > 0 && len(store.aggregateTypeLookup) > 0 {
-		return nil
-	}
-
 	tx, err := store.storageEngine.GetTransactionInfo()
 	if err != nil {
-		return fmt.Errorf("failed to get transaction info in Warmup: %w", err)
+		return fmt.Errorf("begin warmup: %w", err)
 	}
-	databaseUpdated := false
-
-	if len(store.eventTypeLookup) == 0 {
-		eventTypes, err := store.storageEngine.GetEventTypes(tx, ctx)
-		if err != nil {
-			return fmt.Errorf("failed to get event types in Warmup: %w", err)
-		}
-
-		// Verify all known event types exist in storage
-		eventTypeMap := make(map[string]bool)
-		for _, et := range eventTypes {
-			eventTypeMap[et.Name] = true
-		}
-
-		// Add any missing event types.
-		for _, knownEventType := range knownEventTypes {
-			if !eventTypeMap[knownEventType] {
-				newId, err := store.storageEngine.GetEventTypeId(tx, ctx, knownEventType)
-				if err != nil {
-					return fmt.Errorf("failed to get event type ID for '%s' in Warmup: %w", knownEventType, err)
-				}
-				slog.Info("Adding missing event type", "name", knownEventType, "id", newId)
-				databaseUpdated = true
-				store.eventTypeLookup[knownEventType] = newId
-			}
-		}
-
-		store.eventTypeLookup = MapNameToId(eventTypes)
+	defer tx.Rollback()
+	aggregates, err := store.storageEngine.GetAggregateTypes(tx, ctx)
+	if err != nil {
+		return fmt.Errorf("load aggregate types: %w", err)
 	}
-
-	if len(store.aggregateTypeLookup) == 0 {
-		aggregateTypes, err := store.storageEngine.GetAggregateTypes(tx, ctx)
-		if err != nil {
-			return fmt.Errorf("failed to get aggregate types in Warmup: %w", err)
-		}
-		store.aggregateTypeLookup = MapNameToId(aggregateTypes)
-
-		// Verify all known aggregate types exist in storage
-		aggregateTypeMap := make(map[string]bool)
-		for _, at := range aggregateTypes {
-			aggregateTypeMap[at.Name] = true
-		}
-		// Add any missing aggregate types.
-		for _, knownAggregateType := range knownAggregateTypes {
-			if !aggregateTypeMap[knownAggregateType] {
-				newId, err := store.storageEngine.GetAggregateTypeId(tx, ctx, knownAggregateType)
-				if err != nil {
-					return fmt.Errorf("failed to get aggregate type ID for '%s' in Warmup: %w", knownAggregateType, err)
-				}
-				slog.Info("Adding missing aggregate type", "name", knownAggregateType, "id", newId)
-				databaseUpdated = true
-				store.aggregateTypeLookup[knownAggregateType] = newId
-			}
+	events, err := store.storageEngine.GetEventTypes(tx, ctx)
+	if err != nil {
+		return fmt.Errorf("load event types: %w", err)
+	}
+	a, e := MapNameToId(aggregates), MapNameToId(events)
+	for _, name := range knownAggregateTypes {
+		if _, err := store.resolveType(tx, ctx, name, store.aggregateTypeLookup, a, store.storageEngine.GetAggregateTypeId); err != nil {
+			return err
 		}
 	}
-
-	// Commit the transaction if we updated the database.
-	if databaseUpdated {
-		slog.Info("Database updated, committing transaction")
-		err := tx.Commit()
-		if err != nil {
-			return fmt.Errorf("failed to commit transaction in Warmup: %w", err)
+	for _, name := range knownEventTypes {
+		if _, err := store.resolveType(tx, ctx, name, store.eventTypeLookup, e, store.storageEngine.GetEventTypeId); err != nil {
+			return err
 		}
 	}
-
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit warmup: %w", err)
+	}
+	store.cacheTypes(a, e)
 	return nil
+}
+
+func (store *EventStore) cacheTypes(aggregates, events NameIdMap) {
+	if len(aggregates)+len(events) == 0 {
+		return
+	}
+	store.cacheMu.Lock()
+	defer store.cacheMu.Unlock()
+	maps.Copy(store.aggregateTypeLookup, aggregates)
+	maps.Copy(store.eventTypeLookup, events)
+}
+
+// Never hold cacheMu during storage calls. A transactional miss stays local
+// until commit, so a rolled-back ID cannot escape into a later transaction.
+func (store *EventStore) resolveType(tx StorageEngineTxInfo, ctx context.Context, name string, cache, pending NameIdMap, lookup func(StorageEngineTxInfo, context.Context, string) (int64, error)) (int64, error) {
+	if id, ok := pending[name]; ok {
+		return id, nil
+	}
+	store.cacheMu.RLock()
+	id, ok := cache[name]
+	store.cacheMu.RUnlock()
+	if ok {
+		return id, nil
+	}
+	id, err := lookup(tx, ctx, name)
+	if err != nil {
+		return 0, fmt.Errorf("resolve type %q: %w", name, err)
+	}
+	if tx == nil {
+		store.cacheMu.Lock()
+		cache[name] = id
+		store.cacheMu.Unlock()
+	} else {
+		pending[name] = id
+	}
+	return id, nil
+}
+
+func (store *EventStore) aggregateTypeID(ctx context.Context, name string) (int64, error) {
+	return store.resolveType(nil, ctx, name, store.aggregateTypeLookup, nil, store.storageEngine.GetAggregateTypeId)
+}
+
+func (store *EventStore) eventTypeID(ctx context.Context, name string) (int64, error) {
+	return store.resolveType(nil, ctx, name, store.eventTypeLookup, nil, store.storageEngine.GetEventTypeId)
+}
+
+func (store *EventStore) aggregateTypeIDFor(stx *EventStoreContextType, name string) (int64, error) {
+	lookup := store.storageEngine.GetAggregateTypeId
+	if stx.Transaction == nil {
+		// GetAggregateTypeId inserts missing names. Read-only contexts must not
+		// acquire a write lock when another transaction is creating a type.
+		lookup = store.findAggregateType
+	}
+	return store.resolveType(stx.Transaction, stx.context, name, store.aggregateTypeLookup, stx.pendingAggregates, lookup)
+}
+
+func (store *EventStore) findAggregateType(tx StorageEngineTxInfo, ctx context.Context, name string) (int64, error) {
+	types, err := store.storageEngine.GetAggregateTypes(tx, ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, typ := range types {
+		if typ.Name == name {
+			return typ.Id, nil
+		}
+	}
+	return 0, &StorageEngineError{ErrorType: ErrorNotFound, Message: fmt.Sprintf("unknown aggregate type %q", name)}
 }
 
 func (store *EventStore) newAggregate(stx *EventStoreContextType, aggregateType string) (int64, error) {
 
-	aggregateTypeId, err := store.getAggregateTypeId(stx.Transaction, stx.context, aggregateType)
+	aggregateTypeId, err := store.aggregateTypeIDFor(stx, aggregateType)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get aggregate type ID in newAggregate: %w", err)
 	}
@@ -236,51 +274,16 @@ func (store *EventStore) newAggregate(stx *EventStoreContextType, aggregateType 
 }
 
 func (store *EventStore) newAggregateWithKey(stx *EventStoreContextType, aggregateType string, naturalKey string) (int64, error) {
-	aggregateTypeId, err := store.getAggregateTypeId(stx.Transaction, stx.context, aggregateType)
+	aggregateTypeId, err := store.aggregateTypeIDFor(stx, aggregateType)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get aggregate type ID in newAggregateWithKey: %w", err)
 	}
 	return store.storageEngine.NewAggregateWithKey(stx.Transaction, stx.context, aggregateTypeId, naturalKey)
 }
 
-// Gets the aggregate type id by name.
-// This first checks our local map to see if the name already exists, if so,
-// we can avoid the database call.
-func (store *EventStore) getAggregateTypeId(tx StorageEngineTxInfo, ctx context.Context, aggregateTypeName string) (int64, error) {
-	aggregateId, exists := store.aggregateTypeLookup[aggregateTypeName]
-	if exists {
-		return aggregateId, nil
-	}
-
-	aggregateId, err := store.storageEngine.GetAggregateTypeId(tx, ctx, aggregateTypeName)
-	if err != nil {
-		return 0, fmt.Errorf("failed to get aggregate type ID for '%s' in getAggregateTypeId: %w", aggregateTypeName, err)
-	}
-	store.aggregateTypeLookup[aggregateTypeName] = aggregateId
-	return aggregateId, nil
-}
-
-// Gets the event type id by name
-// This first checks the local map to see if the name already exists, if so,
-// we can avoid the database call.
-func (store *EventStore) getEventTypeId(tx StorageEngineTxInfo, ctx context.Context, eventTypeName string) (int64, error) {
-	eventTypeId, exists := store.eventTypeLookup[eventTypeName]
-	if exists {
-		return eventTypeId, nil
-	}
-
-	eventTypeId, err := store.storageEngine.GetEventTypeId(tx, ctx, eventTypeName)
-	if err != nil {
-		return 0, fmt.Errorf("failed to get event type ID for '%s' in getEventTypeId: %w", eventTypeName, err)
-	}
-
-	store.eventTypeLookup[eventTypeName] = eventTypeId
-	return eventTypeId, nil
-}
-
 // Retrieves an aggregate id by its natural key instead of its id.
 func (store *EventStore) getAggregateIdByKey(stx *EventStoreContextType, aggregateTypeName string, naturalKey string) (int64, error) {
-	aggregateTypeId, err := store.getAggregateTypeId(stx.Transaction, stx.context, aggregateTypeName)
+	aggregateTypeId, err := store.aggregateTypeIDFor(stx, aggregateTypeName)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get aggregate type ID in getAggregateIdByKey: %w", err)
 	}
@@ -294,7 +297,7 @@ func (store *EventStore) getAggregateIdByKey(stx *EventStoreContextType, aggrega
 
 func (store *EventStore) getAggregateById(stx *EventStoreContextType, aggregateTypeName string, aggregateId int64) (int64, *string, error) {
 
-	aggregateTypeId, err := store.getAggregateTypeId(stx.Transaction, stx.context, aggregateTypeName)
+	aggregateTypeId, err := store.aggregateTypeIDFor(stx, aggregateTypeName)
 	if err != nil {
 		return 0, nil, fmt.Errorf("failed to get aggregate type ID in getAggregateById: %w", err)
 	}
@@ -308,7 +311,7 @@ func (store *EventStore) getAggregateById(stx *EventStoreContextType, aggregateT
 
 func (store *EventStore) getOrCreateAggregateByKey(stx *EventStoreContextType, aggregateTypeName string, naturalKey string) (bool, int64, error) {
 
-	aggregateTypeId, err := store.getAggregateTypeId(stx.Transaction, stx.context, aggregateTypeName)
+	aggregateTypeId, err := store.aggregateTypeIDFor(stx, aggregateTypeName)
 	if err != nil {
 		return false, 0, fmt.Errorf("failed to get aggregate type ID in getOrCreateAggregateByKey: %w", err)
 	}
@@ -327,7 +330,7 @@ func (store *EventStore) loadSnapshot(stx *EventStoreContextType, aggregateId in
 	if err != nil {
 		return nil, fmt.Errorf("failed to get snapshot for aggregate in loadSnapshot: %w", err)
 	}
-	return snapshot, nil
+	return store.snapshots.restore(snapshot), nil
 }
 
 // Using the afterSequence allows us to only pick events going forward from a

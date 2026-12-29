@@ -38,6 +38,7 @@ type StateAggregate[T any] struct {
 	State         T
 	Sequence      int64
 	aggregateType string
+	registry      *Registry
 }
 
 // EventDecoder is a function that decodes an event into an EventState.
@@ -47,22 +48,26 @@ var eventDecoders []EventDecoder
 
 // RegisterEventDecoder sets the EventDecoder for StateAggregate - the function should be able to
 // decode all events for any aggregate using StateAggregate.
+//
+// Deprecated: Use a Registry configured on the store instead.
 func RegisterEventDecoder(decoders ...EventDecoder) {
 	for _, decoder := range decoders {
 		eventDecoders = append(eventDecoders, decoder)
 	}
 }
 
-// DecodeEventStateTo decodes an event into an EventState.
+// DecodeEvent uses the global decoders.
+//
+// Deprecated: Use Registry.DecodeEvent instead.
 func DecodeEvent(ev SerializedEvent) (bool, EventState, error) {
 	if len(eventDecoders) == 0 {
-		panic("No EventDecoders set")
+		return false, nil, decodeError(ev, fmt.Errorf("no event decoders registered"))
 	}
 
 	for _, decoder := range eventDecoders {
 		eventState, err := decoder(ev)
 		if err != nil {
-			return false, nil, err
+			return false, nil, decodeError(ev, err)
 		}
 		if eventState != nil {
 			if _, ok := eventState.(iStateEvent); !ok {
@@ -71,7 +76,7 @@ func DecodeEvent(ev SerializedEvent) (bool, EventState, error) {
 			return true, eventState, nil
 		}
 	}
-	return false, nil, fmt.Errorf("no decoder could handle event type %s", ev.EventType)
+	return false, nil, decodeError(ev, fmt.Errorf("no decoder could handle event type %s", ev.EventType))
 }
 
 // Implement Aggregate interface for StateAggregate
@@ -199,18 +204,10 @@ func CopyFields(e, t any) error {
 }
 
 func (t *StateAggregate[T]) DecodeEvent(ev SerializedEvent) (EventState, error) {
-	if len(eventDecoders) == 0 {
-		panic("No EventDecoders set")
+	decode := DecodeEvent
+	if t.registry != nil {
+		decode = t.registry.DecodeEvent
 	}
-
-	for _, decoder := range eventDecoders {
-		eventState, err := decoder(ev)
-		if err != nil {
-			return nil, err
-		}
-		if eventState != nil {
-			return eventState, nil
-		}
-	}
-	return nil, fmt.Errorf("no decoder could handle event type %s", ev.EventType)
+	_, event, err := decode(ev)
+	return event, err
 }

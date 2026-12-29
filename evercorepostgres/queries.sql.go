@@ -28,6 +28,7 @@ func (q *Queries) AddAggregate(ctx context.Context, aggregateTypeID int64) (int6
 const addAggregateType = `-- name: AddAggregateType :one
 
 INSERT INTO aggregate_types (name) VALUES ($1) 
+	ON CONFLICT (name) DO UPDATE SET name = excluded.name
 	RETURNING id
 `
 
@@ -94,6 +95,7 @@ func (q *Queries) AddEvent(ctx context.Context, arg AddEventParams) error {
 const addEventType = `-- name: AddEventType :one
 
 INSERT INTO event_types (name) VALUES($1)
+	ON CONFLICT (name) DO UPDATE SET name = excluded.name
 	RETURNING id
 `
 
@@ -304,7 +306,7 @@ func (q *Queries) GetEventTypes(ctx context.Context) ([]EventType, error) {
 }
 
 const getEventsForAggregate = `-- name: GetEventsForAggregate :many
-SELECT sequence, et.name event_type, state, event_time, reference
+SELECT e.id, sequence, et.name event_type, state, event_time, reference
 FROM events e
 JOIN event_types AS et ON e.event_type_id = et.id
 WHERE e.aggregate_id = $1 AND sequence > $2 
@@ -317,6 +319,7 @@ type GetEventsForAggregateParams struct {
 }
 
 type GetEventsForAggregateRow struct {
+	ID        int64
 	Sequence  int64
 	EventType string
 	State     string
@@ -334,6 +337,7 @@ func (q *Queries) GetEventsForAggregate(ctx context.Context, arg GetEventsForAgg
 	for rows.Next() {
 		var i GetEventsForAggregateRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.Sequence,
 			&i.EventType,
 			&i.State,

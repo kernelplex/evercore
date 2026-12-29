@@ -3,33 +3,38 @@ package {{.Config.OutputPkg}}
 
 import (
 	"github.com/kernelplex/evercore/base"
-
-	events "{{.ModuleName}}/{{.Config.OutputDir}}/events"
-
-	{{- range .UniqueImports}}
-	"{{.}}"
+	{{- range $i, $path := .UniqueImports}}
+	pkg{{$i}} "{{$path}}"
 	{{- end}}
 )
 
+// RegisterAll adds the discovered aggregates and events to r.
+func RegisterAll(r *evercore.Registry) {
+	{{- range .Aggregates}}
+	evercore.RegisterAggregate[{{.PackageName}}.{{.Struct}}](r)
+	{{- end}}
+	{{- range .StateEvents}}
+	evercore.RegisterStateEvent[{{.PackageName}}.{{.Struct}}](r)
+	{{- end}}
+	{{- range .Events}}
+	evercore.RegisterEvent[{{.PackageName}}.{{.Struct}}](r)
+	{{- end}}
+}
+{{- if .Config.LegacyInit}}
+
+var legacy = evercore.NewRegistry()
+
+func init() {
+	RegisterAll(legacy)
+	evercore.RegisterEventDecoder(StateEventDecoder, EventDecoder)
+}
+
 func StateEventDecoder(ev evercore.SerializedEvent) (evercore.EventState, error) {
 	switch ev.EventType {
-
-	{{- if .StateEvents}}
-
-	// ================================================== 
-	// State Events
-	// ================================================== 
-
-	{{- range $key, $value := .StateEvents}}
-	case events.{{$key}}Type:
-		eventState := {{$value.PackageName}}.{{$value.Struct}} {}
-		err := evercore.DecodeEventStateTo(ev, &eventState)
-		if err != nil {
-			return nil, err
-		}
-		state := evercore.NewStateEvent(eventState)
-		return state, nil
-	{{- end}}
+	{{- range .StateEvents}}
+	case "{{.Struct}}":
+		_, event, err := legacy.DecodeEvent(ev)
+		return event, err
 	{{- end}}
 	}
 	return nil, nil
@@ -37,21 +42,12 @@ func StateEventDecoder(ev evercore.SerializedEvent) (evercore.EventState, error)
 
 func EventDecoder(ev evercore.SerializedEvent) (evercore.EventState, error) {
 	switch ev.EventType {
-	{{- range $key, $value := .Events}}
-	case events.{{$key}}Type:
-		eventState := {{$value.PackageName}}.{{$value.Struct}} {}
-		err := evercore.DecodeEventStateTo(ev, &eventState)
-		if err != nil {
-			return nil, err
-		}
-		return eventState, nil
+	{{- range .Events}}
+	case "{{.Struct}}":
+		_, event, err := legacy.DecodeEvent(ev)
+		return event, err
 	{{- end}}
 	}
 	return nil, nil
 }
-
-func init() {
-	evercore.RegisterEventDecoder(
-		StateEventDecoder,
-		EventDecoder)
-}
+{{- end}}
