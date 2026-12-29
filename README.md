@@ -144,6 +144,7 @@ duplicate names within a category, or a second name for the same event type.
 | `RegisterStateEvent[T](r)` | Register the payload passed to `Apply` or `NewStateEvent`. Replay wraps the decoded JSON in `StateEvent[T]`. |
 | `RegisterEvent[T](r)` | Register a JSON event implementing `EventState`. The aggregate handles it in `ApplyEventState`. |
 | `RegisterStateEventAs[T](r, name)` and `RegisterEventAs[T](r, name)` | Use a stable persisted name for writes and replay. |
+| `RegisterUpcaster[From, To](r, name, convert)` | Decode a historical payload and convert it toward the current type. |
 | `RegisterAggregate[T](r)` | Include the stream name in `r.AggregateTypes()` for optional warmup. Pass the aggregate struct type. |
 
 By default the persisted event name is the Go type name. **When migrating an
@@ -163,6 +164,54 @@ To preload type IDs, call `store.Warmup(ctx, registry.AggregateTypes(), registry
 and check the returned error. Aggregate registration uses `GetAggregateType()`
 on a pointer to the zero value when available. For `StateAggregate[UserState]`
 the default stream name is `UserState`.
+
+## Event versioning and upcasting
+
+When the shape of an event changes, give the new version its own persisted
+name. Register the current payload for writes and an upcaster for each older
+name. The following example converts two historical versions to V3.
+
+```go
+type NameV1 struct{ Name string }
+type NameV2 struct{ DisplayName string }
+type NameV3 struct{ DisplayName, Source string }
+
+r := evercore.NewRegistry()
+evercore.RegisterStateEventAs[NameV3](r, "name.changed.v3")
+evercore.RegisterUpcaster(r, "name.changed.v1", func(v NameV1) (NameV2, error) {
+    return NameV2{DisplayName: v.Name}, nil
+})
+evercore.RegisterUpcaster(r, "name.changed.v2", func(v NameV2) (NameV3, error) {
+    return NameV3{DisplayName: v.DisplayName, Source: "legacy"}, nil
+})
+if err := r.Freeze(); err != nil {
+    return err
+}
+store.SetRegistry(r)
+```
+
+Evercore decodes V1 JSON once and passes Go values through V2 to V3. V2
+records start at the second conversion. V3 records bypass both conversions.
+Aggregate replay and typed subscribers receive V3. For custom events, use
+`RegisterEventAs` for the final type and return that exact type from the
+last conversion. Raw subscriptions and stored records keep the original JSON.
+
+- Use a distinct Go type for each version. Registration order is flexible.
+  Each historical type has one outgoing conversion and one persisted name.
+  Duplicate registrations panic. `Validate` and `Freeze` reject cycles,
+  missing destinations, and ambiguous current types.
+- Keep conversions deterministic and safe to repeat. A failed conversion
+  wraps its cause in `*evercore.DecodeError` with the original event details.
+  Typed subscriptions use the usual retry and dead-letter rules.
+- `EventTypes()` includes historical names. Typed subscriptions automatically
+  include all versions leading to the requested payload. `Event[T].EventType`
+  identifies the original stored version. Existing durable cursors keep their
+  positions. Use a new subscription name to read earlier events again.
+- If the aggregate's snapshot format also changed, bump the
+  [snapshot version](#snapshot-recovery) so replay includes older events.
+
+Run `go run ./examples/upcasting_example` to [try the upgrade](examples/upcasting_example/main.go)
+against an in-memory stream written by two releases.
 
 ## Transactions, conflicts, and replay
 
@@ -320,8 +369,9 @@ err := store.SubscribeEvent(ctx, "account-audit",
   Both store methods use an empty subscription name for ephemeral delivery.
 - The envelope also carries `AggregateID`, `Sequence`, and `EventType`.
   Use `ID` to deduplicate work. Each durable handler needs its own cursor name.
-- Omit `EventTypes` from the filter. An explicit filter must match the single
-  registered name. Aggregate type and natural key filters still apply.
+- Omit `EventTypes` to receive all compatible versions. To select one stored
+  version, supply its exact current or historical name. Aggregate type and
+  natural key filters still apply.
 - Typed handlers default to one event per batch. A decoding or handler error
   follows the same retry and dead-letter rules as a serialized batch. If you
   increase `BatchSize`, earlier callbacks in a failed batch can run again.

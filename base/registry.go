@@ -14,6 +14,8 @@ import (
 // sharing a registry between goroutines. Conflicting registrations panic.
 type Registry struct {
 	frozen      bool
+	upcasters   map[reflect.Type]upcastStep
+	targets     map[reflect.Type]reflect.Type // Historical payload to final type, populated at freeze.
 	decoders    map[string]EventDecoder
 	wrappers    map[reflect.Type]func(any) EventState
 	names       map[reflect.Type]string
@@ -24,6 +26,7 @@ type Registry struct {
 // NewRegistry creates an empty registry for an application or test.
 func NewRegistry() *Registry {
 	return &Registry{
+		upcasters:   make(map[reflect.Type]upcastStep),
 		decoders:    make(map[string]EventDecoder),
 		wrappers:    make(map[reflect.Type]func(any) EventState),
 		names:       make(map[reflect.Type]string),
@@ -34,6 +37,10 @@ func NewRegistry() *Registry {
 
 // Validate checks registration constraints shared by the storage engines.
 func (r *Registry) Validate() error {
+	return r.validate(nil)
+}
+
+func (r *Registry) validate(targets map[reflect.Type]reflect.Type) error {
 	if r == nil || r.decoders == nil {
 		return fmt.Errorf("evercore: initialize the registry with NewRegistry")
 	}
@@ -52,6 +59,15 @@ func (r *Registry) Validate() error {
 			return fmt.Errorf("evercore: event %v must be a concrete type", t)
 		}
 	}
+	for source := range r.upcasters {
+		target, err := r.resolveUpcast(source)
+		if err != nil {
+			return err
+		}
+		if targets != nil {
+			targets[source] = target
+		}
+	}
 	return nil
 }
 
@@ -61,9 +77,11 @@ func (r *Registry) Freeze() error {
 	if r != nil && r.frozen {
 		return nil
 	}
-	if err := r.Validate(); err != nil {
+	targets := make(map[reflect.Type]reflect.Type, len(r.upcasters))
+	if err := r.validate(targets); err != nil {
 		return err
 	}
+	r.targets = targets
 	r.frozen = true
 	return nil
 }
@@ -146,7 +164,7 @@ func registerDecoder[T any, E EventState](r *Registry, name string, wrap func(T)
 	}
 }
 
-// EventTypes returns the sorted persisted event names.
+// EventTypes returns sorted current and historical persisted event names.
 func (r *Registry) EventTypes() []string { return slices.Sorted(maps.Keys(r.decoders)) }
 
 // AggregateTypes returns the sorted registered stream names.

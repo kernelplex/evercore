@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 )
 
@@ -66,10 +67,20 @@ func (s *EventStore) SubscribeEvent[T any](ctx context.Context, name string, fil
 	if eventName == "" {
 		return fmt.Errorf("unregistered subscription payload %v", typ)
 	}
-	if len(filter.EventTypes) > 0 && (len(filter.EventTypes) != 1 || filter.EventTypes[0] != eventName) {
-		return fmt.Errorf("subscription for %v requires event type %q", typ, eventName)
+	// A typed subscription follows the payload across persisted versions.
+	// A single explicit name selects just that stored version.
+	versions := []string{eventName}
+	for source, target := range r.targets {
+		if target == typ {
+			versions = append(versions, r.upcasters[source].name)
+		}
 	}
-	filter.EventTypes = []string{eventName}
+	if len(filter.EventTypes) == 0 {
+		slices.Sort(versions)
+		filter.EventTypes = versions
+	} else if len(filter.EventTypes) != 1 || !slices.Contains(versions, filter.EventTypes[0]) {
+		return fmt.Errorf("subscription for %v requires one of %q", typ, versions)
+	}
 	if start.Kind == "" {
 		start.Kind = StartBeginning
 	}
@@ -81,8 +92,8 @@ func (s *EventStore) SubscribeEvent[T any](ctx context.Context, name string, fil
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if raw.EventType != eventName {
-				return decodeError(raw, fmt.Errorf("expected type %q", eventName))
+			if !slices.Contains(filter.EventTypes, raw.EventType) {
+				return decodeError(raw, fmt.Errorf("expected one of %q", filter.EventTypes))
 			}
 			_, decoded, err := r.DecodeEvent(raw)
 			if err != nil {
@@ -109,7 +120,7 @@ func (s *EventStore) SubscribeEvent[T any](ctx context.Context, name string, fil
 				Reference:   raw.Reference,
 			}
 			if err := handler(ctx, event); err != nil {
-				return fmt.Errorf("handle %q event %d: %w", eventName, raw.EventID, err)
+				return fmt.Errorf("handle %q event %d: %w", raw.EventType, raw.EventID, err)
 			}
 		}
 		return nil

@@ -82,6 +82,7 @@ func (s *StorageEngineTestSuite) RunTests(t *testing.T) {
 	t.Run("Max and first event id helpers", s.testGetMaxAndFirstEventId)
 	t.Run("Rollback, competing writes and replay", s.reliability)
 	t.Run("Typed subscription delivery and restart", s.typedSubscriptions)
+	t.Run("Mixed-version replay and subscriptions", s.upcasting)
 
 }
 

@@ -1,6 +1,6 @@
 # Evercore roadmap
 
-Items **1 through 4** are complete. Next up is **5**, event versioning and upcasting. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
+Items **1 through 5** are complete. Next up is **6**, event metadata. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
 
 Evercore already has a generic registry, optional code generation, and generic `store.InContext` and `store.InReadonlyContext` methods. Preserve these workflows and the ability to replay existing event streams.
 
@@ -84,12 +84,15 @@ err := evercore.Subscribe[UserCreated](store, "welcome-email",
 
 ## 5. Event versioning and upcasting
 
-- [ ] Register typed transformations from historical event names to current payloads.
-- [ ] Apply transformations during replay and typed subscription decoding. Leave stored events unchanged.
-- [ ] Define chained upgrades and reject cycles or ambiguous paths.
-- [ ] Test mixed-version streams, missing transformations, invalid JSON, and conversion errors.
+See the [registration rules](README.md#event-versioning-and-upcasting) and [runnable example](examples/upcasting_example/main.go).
+
+- [x] Register typed transformations from historical event names to current payloads.
+- [x] Apply transformations during replay and typed subscription decoding. Leave stored events unchanged.
+- [x] Define chained upgrades and reject cycles or ambiguous paths.
+- [x] Test mixed-version streams, missing transformations, invalid JSON, and conversion errors.
 
 ```go
+evercore.RegisterStateEventAs[UserCreatedV2](registry, "user.created.v2")
 evercore.RegisterUpcaster[UserCreatedV1, UserCreatedV2](
     registry, "user.created.v1",
     func(old UserCreatedV1) (UserCreatedV2, error) {

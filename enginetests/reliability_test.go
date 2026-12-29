@@ -13,3 +13,7 @@ func TestMemoryReliability(t *testing.T) {
 func TestMemoryTypedSubscriptions(t *testing.T) {
 	NewStorageEngineTestSuite(evercore.NewMemoryStorageEngine()).typedSubscriptions(t)
 }
+
+func TestMemoryUpcasting(t *testing.T) {
+	NewStorageEngineTestSuite(evercore.NewMemoryStorageEngine()).upcasting(t)
+}
