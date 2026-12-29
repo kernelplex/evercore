@@ -84,6 +84,34 @@ committing can still fail after the callback returns. `InReadonlyContext`
 returns a `*User` without starting a write transaction. For callbacks that
 return only an error, use `WithContext` or `WithReadonlyContext`.
 
+## Runnable examples
+
+Run these from the repository root. Each demo exits on its own and uses
+in-memory storage by default. Leave `EVERCORE_DSN` unset for the cache demo
+unless you want it to write sample data to a separate test database.
+
+| Command | What to look for |
+| --- | --- |
+| `go run ./examples/user_example` | Create a user, update by email, and reload by ID in SQLite. |
+| `go run ./examples/typed_subscription_example` | Two durable handlers read the same event, one with metadata. |
+| `go run ./examples/subscription_example` | Read raw JSON for the two shipped orders in a filtered batch. |
+| `go run ./examples/ephemeral_subscription_example` | Rebuild a cache from creates, an update, and a deletion. |
+| `go run ./examples/upcasting_example` | Read V1 and V2 records through a single V2 handler. |
+
+## Migrating an existing application
+
+1. Record the exact event names already stored. Keep those names with
+   `RegisterStateEventAs` or `RegisterEventAs` when only the Go type changes.
+   For a schema change, [add an upcaster](#event-versioning-and-upcasting).
+2. Register every event the store reads or writes before calling
+   `store.SetRegistry`. This freezes the registry. A configured store uses
+   its own decoders exclusively, so test replay against historical data.
+3. Keep existing `Into` and `ApplyEventTo` calls while migrating. You can
+   adopt the [typed helpers](#typed-aggregate-helpers) independently.
+4. Reuse a durable subscription name to resume its saved cursor. Choose a
+   new name to rebuild a projection from the beginning. Typed handlers
+   acknowledge one event at a time by default.
+
 ## Applying events
 
 `tx.Apply` wraps a registered state payload in `StateEvent[T]` automatically.
@@ -308,7 +336,14 @@ Use `registry.AggregateTypes()` for warmup when the stream name differs.
 
 ## Testing
 
-Run all unit tests:
+For a local check without Docker, run the core tests and SQLite integration suite.
+
+```bash
+go test ./base ./cmd/... ./enginetests
+go test -tags=integration ./evercoresqlite
+```
+
+The full suite uses Testcontainers for PostgreSQL and requires a running Docker daemon.
 
 ```bash
 just test
@@ -463,7 +498,9 @@ _ = store.RunEphemeralSubscription(
 )
 ```
 
-### Examples
+### Database subscription examples
+
+Use a test database. These examples seed sample events and stop after delivery or a timeout.
 
 - Durable Postgres: `examples/subscription_postgres_example/main.go`
   - Env: `PG_TEST_RUNNER_CONNECTION=postgres://user:pass@host:5432/db?sslmode=disable`
@@ -471,9 +508,6 @@ _ = store.RunEphemeralSubscription(
 - Durable SQLite: `examples/subscription_sqlite_example/main.go`
   - Env (optional): `SQLITE_TEST_RUNNER_CONNECTION=sqlite:///path/to/db.sqlite?cache=shared` (defaults to in-memory)
   - Run: `go run examples/subscription_sqlite_example/main.go`
-- Ephemeral: `examples/ephemeral_subscription_example/main.go`
-  - Env (optional): `EVERCORE_DSN=postgres://...` or `sqlite:///...`; defaults to in-memory SQLite
-  - Run: `go run examples/ephemeral_subscription_example/main.go`
 
 ## Development
 
@@ -497,6 +531,5 @@ Key components:
 
 ## Hints
 
-- Use `store.Warmup()` as early as possible in your application.
-- Keep the list of known aggregate and event types up to date to save database calls during normal operation.
+- To preload type IDs at startup, call `store.Warmup(ctx, registry.AggregateTypes(), registry.EventTypes())` and check the returned error.
 - Use separate databases for your event store and your relational model (especially if using SQLite).
