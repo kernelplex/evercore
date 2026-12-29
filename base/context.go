@@ -47,6 +47,7 @@ type EventStoreContext interface {
 	CreateAggregateInto(agg Aggregate) error
 	CreateAggregateWithKeyInto(agg Aggregate, naturalKey string) error
 	ChangeAggregateNaturalKey(id int64, naturalKey string) error
+	Apply(agg Aggregate, event any, options ...ApplyOption) error
 	ApplyEventTo(agg Aggregate, event EventState, time time.Time, reference string) error
 
 	Publish(*SerializedEvent)

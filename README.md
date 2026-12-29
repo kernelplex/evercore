@@ -37,7 +37,6 @@ import (
     "context"
     "fmt"
     "log"
-    "time"
 
     evercore "github.com/kernelplex/evercore/base"
 )
@@ -56,12 +55,11 @@ func main() {
 
     ctx := context.Background()
     userID, err := store.InContext(ctx, func(tx evercore.EventStoreContext) (int64, error) {
-        var user User
-        if err := tx.CreateAggregateWithKeyInto(&user, "alice"); err != nil {
+        user, err := evercore.CreateWithKey[User](tx, "alice")
+        if err != nil {
             return 0, err
         }
-        event := evercore.NewStateEvent(UserCreated{Name: "Alice"})
-        if err := tx.ApplyEventTo(&user, event, time.Now(), ""); err != nil {
+        if err := tx.Apply(user, UserCreated{Name: "Alice"}); err != nil {
             return 0, err
         }
         return user.GetId(), nil
@@ -70,28 +68,66 @@ func main() {
         log.Fatal(err)
     }
 
-    name, err := store.InReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyContext) (string, error) {
-        var loaded User
-        if err := tx.LoadStateInto(&loaded, userID); err != nil {
-            return "", err
-        }
-        return loaded.State.Name, nil
+    user, err := store.InReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyContext) (*User, error) {
+        return evercore.Load[User](tx, userID)
     })
     if err != nil {
         log.Fatal(err)
     }
-    fmt.Println(name) // Alice
+    fmt.Println(user.State.Name) // Alice
 }
 ```
 
 Go infers each method's result type from the callback. Here, `InContext`
 returns an `int64` ID. Check the error before using it because saving or
 committing can still fail after the callback returns. `InReadonlyContext`
-returns a `string` without starting a write transaction. For callbacks that
+returns a `*User` without starting a write transaction. For callbacks that
 return only an error, use `WithContext` or `WithReadonlyContext`.
 
-The [SQLite user example](examples/user_example/main.go) returns a complete
-`UserState` from the read callback. Run it with `go run ./examples/user_example`.
+## Applying events
+
+`tx.Apply` wraps a registered state payload in `StateEvent[T]` automatically.
+Pass custom events implementing `EventState` directly. The default event time
+is the current UTC time and the default reference is empty. Options apply to
+one event. For example, to update an existing user by email in a write callback:
+
+```go
+user, err := evercore.LoadByKey[UserAggregate](tx, email)
+if err != nil {
+    return err
+}
+return tx.Apply(user, UserUpdatedEvent{Username: &updatedName},
+    evercore.WithEventTime(changedAt),
+    evercore.WithReference("request-124"))
+```
+
+Run `go run ./examples/user_example` for the [SQLite workflow](examples/user_example/main.go).
+It creates a user with an email key, updates the username in a second transaction,
+then loads by ID and checks that the other fields survived replay.
+
+Use `ApplyEventTo` for explicit wrapping and positional time and reference
+arguments. Both paths share event validation, sequencing, and snapshots.
+Without a registry, `Apply` requires an `EventState` such as `NewStateEvent(payload)`.
+If you implement `EventStoreContext` yourself, add the new `Apply` method
+to your implementation or mock.
+
+## Typed aggregate helpers
+
+Pass the struct type, such as `User`, when `*User` implements `Aggregate`.
+Each helper allocates a fresh value and returns `(*User, error)`. On failure
+the pointer is nil and the original context error is returned.
+
+| Helper | Context | Operation |
+| --- | --- | --- |
+| `evercore.Create[User](tx)` | Write | Create a stream without a key |
+| `evercore.CreateWithKey[User](tx, "alice")` | Write | Create a stream with a unique natural key |
+| `evercore.Load[User](tx, userID)` | Read or write | Restore by ID |
+| `evercore.LoadByKey[User](tx, "alice")` | Read or write | Restore by natural key |
+
+Loading restores the latest snapshot and replays subsequent events. If your
+aggregate requires a constructor, pass the initialized instance to the existing
+`CreateAggregateInto`, `CreateAggregateWithKeyInto`, `LoadStateInto`, or
+`LoadStateByKeyInto` method.
 
 ## Registries
 
@@ -101,7 +137,7 @@ duplicate names within a category, or a second name for the same event type.
 
 | Registration | Purpose |
 | --- | --- |
-| `RegisterStateEvent[T](r)` | Register the payload passed to `NewStateEvent`. Replay wraps the decoded JSON in `StateEvent[T]`. |
+| `RegisterStateEvent[T](r)` | Register the payload passed to `Apply` or `NewStateEvent`. Replay wraps the decoded JSON in `StateEvent[T]`. |
 | `RegisterEvent[T](r)` | Register a JSON event implementing `EventState`. The aggregate handles it in `ApplyEventState`. |
 | `RegisterStateEventAs[T](r, name)` and `RegisterEventAs[T](r, name)` | Use a stable persisted name for writes and replay. |
 | `RegisterAggregate[T](r)` | Include the stream name in `r.AggregateTypes()` for optional warmup. Pass the aggregate struct type. |
@@ -110,7 +146,7 @@ By default the persisted event name is the Go type name. **When migrating an
 existing store, preserve its exact event names.** If you rename a Go type or
 previously used a custom `GetEventType()`, use the matching `As` function with
 the original stored name. Use that name in subscription filters too.
-`ApplyEventTo` rejects unregistered events before applying them. Low-level
+With a registry, `Apply` and `ApplyEventTo` reject unregistered events before applying them. Low-level
 `Publish` accepts an already serialized event and keeps its supplied name.
 
 For standalone decoding, use `isState, event, err := registry.DecodeEvent(serialized)`.

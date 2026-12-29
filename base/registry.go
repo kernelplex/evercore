@@ -12,6 +12,7 @@ import (
 // sharing a registry between goroutines. Conflicting registrations panic.
 type Registry struct {
 	decoders   map[string]EventDecoder
+	wrappers   map[reflect.Type]func(any) EventState
 	names      map[reflect.Type]string
 	aggregates map[string]reflect.Type
 }
@@ -20,6 +21,7 @@ type Registry struct {
 func NewRegistry() *Registry {
 	return &Registry{
 		decoders:   make(map[string]EventDecoder),
+		wrappers:   make(map[reflect.Type]func(any) EventState),
 		names:      make(map[reflect.Type]string),
 		aggregates: make(map[string]reflect.Type),
 	}
@@ -47,6 +49,7 @@ func RegisterStateEvent[T any](r *Registry) {
 // RegisterStateEventAs uses name for both ApplyEventTo and replay.
 func RegisterStateEventAs[T any](r *Registry, name string) {
 	registerDecoder(r, name, NewStateEvent[T])
+	r.wrappers[reflect.TypeFor[T]()] = func(payload any) EventState { return NewStateEvent(payload.(T)) }
 }
 
 // RegisterEvent registers a JSON event implementing EventState.

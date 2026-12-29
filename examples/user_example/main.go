@@ -61,11 +61,11 @@ func main() {
 
 	// Go infers int64 from the callback's return type.
 	userID, err := store.InContext(ctx, func(tx evercore.EventStoreContext) (int64, error) {
-		var user UserAggregate
-		if err := tx.CreateAggregateInto(&user); err != nil {
+		user, err := evercore.CreateWithKey[UserAggregate](tx, created.Email)
+		if err != nil {
 			return 0, err
 		}
-		if err := tx.ApplyEventTo(&user, evercore.NewStateEvent(created), time.Now().UTC(), ""); err != nil {
+		if err := tx.Apply(user, created, evercore.WithReference("request-123")); err != nil {
 			return 0, err
 		}
 		return user.GetId(), nil
@@ -74,10 +74,26 @@ func main() {
 		log.Fatalf("Create user: %v", err)
 	}
 
+	// Load by natural key in a second transaction and update just the username.
+	updatedName := "John Smith"
+	changedAt := time.Now().UTC()
+	err = store.WithContext(ctx, func(tx evercore.EventStoreContext) error {
+		user, err := evercore.LoadByKey[UserAggregate](tx, created.Email)
+		if err != nil {
+			return err
+		}
+		return tx.Apply(user, UserUpdatedEvent{Username: &updatedName},
+			evercore.WithEventTime(changedAt),
+			evercore.WithReference("request-124"))
+	})
+	if err != nil {
+		log.Fatalf("Update user: %v", err)
+	}
+
 	// Replay the committed events into a fresh aggregate and return its state.
 	state, err := store.InReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyContext) (UserState, error) {
-		var user UserAggregate
-		if err := tx.LoadStateInto(&user, userID); err != nil {
+		user, err := evercore.Load[UserAggregate](tx, userID)
+		if err != nil {
 			return UserState{}, err
 		}
 		return user.State, nil
@@ -85,7 +101,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("Load user: %v", err)
 	}
-	if state != UserState(created) {
+	want := UserState(created)
+	want.Username = updatedName
+	if state != want {
 		log.Fatalf("Unexpected user state: %+v", state)
 	}
 	fmt.Printf("User %d: %s <%s> (active: %t)\n", userID, state.Username, state.Email, state.IsActive)
