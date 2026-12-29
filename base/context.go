@@ -3,6 +3,7 @@ package evercore
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"time"
 )
 
@@ -168,7 +169,7 @@ func (etx *EventStoreContextType) LoadStateInto(
 	if err != nil {
 		return err
 	}
-	err = applyState(state, agg)
+	err = etx.applyState(state, agg)
 	if err != nil {
 		return fmt.Errorf("failed to apply state in LoadStateInto: %w", err)
 	}
@@ -186,7 +187,7 @@ func (etx *EventStoreContextType) LoadStateByKeyInto(
 		return err
 	}
 
-	err = applyState(state, agg)
+	err = etx.applyState(state, agg)
 	if err != nil {
 		return fmt.Errorf("failed to apply state in LoadStateByKeyInto: %w", err)
 	}
@@ -253,7 +254,7 @@ func (etx *EventStoreContextType) ChangeAggregateNaturalKey(
 	return nil
 }
 
-func applyState(state *AggregateState, agg Aggregate) error {
+func (etx *EventStoreContextType) applyState(state *AggregateState, agg Aggregate) error {
 	var sequence int64 = 0
 	if state.Snapshot != nil {
 		err := agg.ApplySnapshot(state.Snapshot)
@@ -263,8 +264,12 @@ func applyState(state *AggregateState, agg Aggregate) error {
 		sequence = state.Snapshot.Sequence
 	}
 
+	decode := DecodeEvent
+	if r := etx.registryFor(agg); r != nil {
+		decode = r.DecodeEvent
+	}
 	for _, event := range state.Events {
-		_, decoded, err := DecodeEvent(event)
+		_, decoded, err := decode(event)
 		if err != nil {
 			return fmt.Errorf("failed to decode event in applyState: %w", err)
 		}
@@ -285,14 +290,25 @@ func (etx *EventStoreContextType) ApplyEventTo(
 	eventState EventState,
 	time time.Time,
 	reference string) error {
+	var name string
+	r := etx.registryFor(agg)
+	if r != nil {
+		name = r.names[eventValueType(reflect.TypeOf(eventState))]
+		if name == "" {
+			return fmt.Errorf("unregistered event %T", eventState)
+		}
+	}
 	err := agg.ApplyEventState(eventState, time, reference)
 	if err != nil {
 		return err
 	}
+	if r == nil {
+		name = eventState.GetEventType()
+	}
 	newSequence := agg.GetSequence() + 1
 	event := SerializedEvent{
 		AggregateId: agg.GetId(),
-		EventType:   eventState.GetEventType(),
+		EventType:   name,
 		State:       eventState.Serialize(),
 		Sequence:    newSequence,
 		Reference:   reference,

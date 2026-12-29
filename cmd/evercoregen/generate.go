@@ -22,9 +22,6 @@ func GenerateCode(outputData OutputData) error {
 	// Helper function to collect values from a map
 	collectValues := func(m map[string]Directive) {
 		for _, directive := range m {
-			if directive.Type == "aggregate" {
-				continue
-			}
 			uniquePackages[directive.Package] = struct{}{}
 		}
 	}
@@ -45,6 +42,12 @@ func GenerateCode(outputData OutputData) error {
 
 	// Store in outputData
 	outputData.UniqueImports = uniqueImports
+	for _, group := range []map[string]Directive{outputData.Aggregates, outputData.StateEvents, outputData.Events} {
+		for key, d := range group {
+			d.PackageName = fmt.Sprintf("pkg%d", sort.SearchStrings(uniqueImports, d.Package))
+			group[key] = d
+		}
+	}
 
 	// Generate the output file using template
 	main_tmpl, err := template.ParseFS(templateFiles, "templates/targetcode.tmpl")

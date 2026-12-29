@@ -23,14 +23,11 @@ type UserState struct {
 	IsActive bool
 }
 
-//evercoregen:aggregate
 type UserAggregate struct {
 	evercore.StateAggregate[UserState]
 }
 
 // UserCreatedEvent represents the initial creation of a user
-//
-//evercoregen:state_event
 type UserCreatedEvent struct {
 	Username string
 	Email    string
@@ -38,8 +35,6 @@ type UserCreatedEvent struct {
 }
 
 // UserUpdatedEvent represents updates to a user
-//
-//evercoregen:state_event
 type UserUpdatedEvent struct {
 	Username *string
 	Email    *string
@@ -53,6 +48,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to connect to event store: %v", err)
 	}
+
+	registry := evercore.NewRegistry()
+	evercore.RegisterAggregate[UserAggregate](registry)
+	evercore.RegisterStateEvent[UserCreatedEvent](registry)
+	evercore.RegisterStateEvent[UserUpdatedEvent](registry)
+	store.SetRegistry(registry)
 
 	// Run operations in a transaction
 	const username = "John"

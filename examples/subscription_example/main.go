@@ -17,16 +17,12 @@ type OrderState struct {
 }
 
 // OrderCreatedEvent
-//
-//evercoregen:state_event
 type OrderCreatedEvent struct {
     ID     string
     Status string
 }
 
 // OrderShippedEvent
-//
-//evercoregen:state_event
 type OrderShippedEvent struct {
     Status string
 }
@@ -39,6 +35,12 @@ type OrderAggregate struct {
 func main() {
     // Use in-memory storage engine for a simple demo
     store := evercore.NewEventStore(evercore.NewMemoryStorageEngine())
+
+    registry := evercore.NewRegistry()
+    evercore.RegisterAggregate[OrderAggregate](registry)
+    evercore.RegisterStateEvent[OrderCreatedEvent](registry)
+    evercore.RegisterStateEvent[OrderShippedEvent](registry)
+    store.SetRegistry(registry)
 
     // Seed some events
     err := store.WithContext(context.Background(), func(etx evercore.EventStoreContext) error {

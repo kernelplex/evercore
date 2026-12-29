@@ -26,11 +26,8 @@ func init() {
 type CacheItemState struct { Key string; Value string }
 type CacheItemAggregate struct{ evercore.StateAggregate[CacheItemState] }
 
-//evercoregen:state_event
 type CacheItemCreated struct { Key string; Value string }
-//evercoregen:state_event
 type CacheItemUpdated struct { Value string }
-//evercoregen:state_event
 type CacheItemDeleted struct{}
 
 func main() {
@@ -42,6 +39,13 @@ func main() {
 
     store, err := evercoreuri.Connect(dsn)
     if err != nil { log.Fatalf("connect: %v", err) }
+
+    registry := evercore.NewRegistry()
+    evercore.RegisterAggregate[CacheItemAggregate](registry)
+    evercore.RegisterStateEvent[CacheItemCreated](registry)
+    evercore.RegisterStateEvent[CacheItemUpdated](registry)
+    evercore.RegisterStateEvent[CacheItemDeleted](registry)
+    store.SetRegistry(registry)
 
     // Seed three cache items
     var ids []int64

@@ -12,6 +12,7 @@ var zeroTime time.Time
 
 // EventStore is the main entry point for interacting with the event store.
 type EventStore struct {
+	registry            *Registry
 	storageEngine       StorageEngine
 	eventTypeLookup     map[string]int64
 	aggregateTypeLookup map[string]int64
@@ -19,6 +20,7 @@ type EventStore struct {
 
 // Methods for the EventStoreContext uses.
 type ContextOwner interface {
+	eventRegistry() *Registry
 	newAggregate(stx *EventStoreContextType, aggregateType string) (int64, error)
 	newAggregateWithKey(stx *EventStoreContextType, aggregateType string, naturalKey string) (int64, error)
 	getAggregateIdByKey(stx *EventStoreContextType, aggregateType string, naturalKey string) (int64, error)

@@ -26,100 +26,88 @@ with strong typing and transaction safety.
 
 Evercore requires Go 1.27 or later.
 
-The evercoregen tool generates boilerplate code for your
-aggregates and events. First mark your types with these
-annotations:
-
-```go
-// evercore:aggregate
-type UserAggregate struct {
-    evercore.StateAggregate[UserState]
-}
-
-// evercore:state-event 
-type UserCreatedEvent struct {
-    Username string
-    Email    string
-}
-
-// evercore:event
-type UserLoggedInEvent struct {
-    Timestamp time.Time
-}
-```
-
-Then install and run evercoregen:
-
-```bash
-go install github.com/kernelplex/evercore/cmd/evercoregen@latest
-evercoregen -output-dir=internal/generated -output-pkg=generated
-```
-
-Here's a complete example:
+From a Go module, install the base package with
+`go get github.com/kernelplex/evercore/base`. Save this as `main.go` and run
+`go run .`. The example writes an event and replays it into a fresh aggregate.
 
 ```go
 package main
 
 import (
-     "context"
-     "database/sql"
-     "log"
-     "time"
+    "context"
+    "fmt"
+    "log"
+    "time"
 
-     evercore "github.com/kernelplex/evercore/base"
-     "github.com/kernelplex/evercore/evercoresqlite"
-     _ "github.com/mattn/go-sqlite3"
+    evercore "github.com/kernelplex/evercore/base"
 )
 
-// UserState represents the aggregate state
-type UserState struct {
-     Username string
-     Email    string
-     IsActive bool
-}
-
-type UserAggregate struct {
-     evercore.StateAggregate[UserState]
-}
-
-// UserCreatedEvent represents the creation event
-type UserCreatedEvent struct {
-     Username string
-     Email    string
-     IsActive bool
-}
+type UserState struct{ Name string }
+type User struct{ evercore.StateAggregate[UserState] }
+type UserCreated struct{ Name string }
 
 func main() {
-     // Initialize SQLite
-     db, err := sql.Open("sqlite3", "file::memory:?cache=shared")
-     if err != nil {
-          log.Fatal(err)
-     }
-     evercoresqlite.MigrateUp(db)
+    registry := evercore.NewRegistry()
+    evercore.RegisterAggregate[User](registry)
+    evercore.RegisterStateEventAs[UserCreated](registry, "user.created.v1")
 
-     // Create event store
-     store := evercore.NewEventStore(evercoresqlite.NewSqliteStorageEngine(db))
+    store := evercore.NewEventStore(evercore.NewMemoryStorageEngine())
+    store.SetRegistry(registry)
 
-     // Run transaction
-     err = store.WithContext(context.Background(), func(ctx evercore.EventStoreContext) error {
-          user := UserAggregate{}
-          if err := ctx.CreateAggregateInto(&user); err != nil {
-               return err
-          }
+    ctx := context.Background()
+    var user User
+    err := store.WithContext(ctx, func(tx evercore.EventStoreContext) error {
+        if err := tx.CreateAggregateWithKeyInto(&user, "alice"); err != nil {
+            return err
+        }
+        event := evercore.NewStateEvent(UserCreated{Name: "Alice"})
+        return tx.ApplyEventTo(&user, event, time.Now(), "")
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
 
-          event := evercore.NewStateEvent(UserCreatedEvent{
-               Username: "johndoe",
-               Email:    "john@example.com",
-               IsActive: true,
-          })
-          return ctx.ApplyEventTo(&user, event, time.Now(), "init")
-     })
-
-     if err != nil {
-          log.Fatal(err)
-     }
+    var loaded User
+    err = store.WithReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyContext) error {
+        return tx.LoadStateInto(&loaded, user.GetId())
+    })
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println(loaded.State.Name) // Alice
 }
 ```
+
+## Registries
+
+Configure the registry and store at startup before sharing them across goroutines.
+Each store can have its own registry. Registration panics on empty names,
+duplicate names within a category, or a second name for the same event type.
+
+| Registration | Purpose |
+| --- | --- |
+| `RegisterStateEvent[T](r)` | Register the payload passed to `NewStateEvent`. Replay wraps the decoded JSON in `StateEvent[T]`. |
+| `RegisterEvent[T](r)` | Register a JSON event implementing `EventState`. The aggregate handles it in `ApplyEventState`. |
+| `RegisterStateEventAs[T](r, name)` and `RegisterEventAs[T](r, name)` | Use a stable persisted name for writes and replay. |
+| `RegisterAggregate[T](r)` | Include the stream name in `r.AggregateTypes()` for optional warmup. Pass the aggregate struct type. |
+
+By default the persisted event name is the Go type name. **When migrating an
+existing store, preserve its exact event names.** If you rename a Go type or
+previously used a custom `GetEventType()`, use the matching `As` function with
+the original stored name. Use that name in subscription filters too.
+`ApplyEventTo` rejects unregistered events before applying them. Low-level
+`Publish` accepts an already serialized event and keeps its supplied name.
+
+For standalone decoding, use `isState, event, err := registry.DecodeEvent(serialized)`.
+You can also call `user.SetRegistry(registry)` for `user.DecodeEvent` and for
+contexts whose store has no registry. A store registry takes precedence during
+writes and replay. Without either registry, Evercore uses the legacy global
+decoders. The global `RegisterEventDecoder` and `DecodeEvent` functions are deprecated.
+
+To preload type IDs, call `store.Warmup(ctx, registry.AggregateTypes(), registry.EventTypes())`
+and check the returned error. Aggregate registration uses `GetAggregateType()`
+on a pointer to the zero value when available. For `StateAggregate[UserState]`
+the default stream name is `UserState`.
 
 ## Storage Backends
 
@@ -141,54 +129,44 @@ just integration-test-sqlite
 engine := evercore.NewMemoryStorageEngine()
 ```
 
-### The evercoregen tool
+## Optional code generation
 
-The evercoregen tool can be used to automatically generate the
-event and aggregate lists as well as build an event decoder
-for your project.
-
-To install the tool in your project (Go 1.27+):
-
-```bash
- go get --tool github.com/kernelplex/evercore/cmd/evercoregen/
-```
-
-This tool will look for sentinel comments in your *.go files:
-
-### For Aggregates
+For larger projects, `evercoregen` discovers exported structs in importable
+packages and generates `RegisterAll` plus event and aggregate constants and lists.
+Place directives in the struct's documentation comment.
 
 ```go
 // evercore:aggregate
-type UserAggregate struct {
-  ...
-}
-```
+type User struct{ evercore.StateAggregate[UserState] }
 
-### For State Events
-
-```go
 // evercore:state-event
-type UserCreatedEvent struct {
-  ...
-}
+type UserCreated struct{ Name string }
 ```
 
-### For Other Events
+Use `// evercore:event` for a custom struct implementing `EventState`.
+Leave events with explicit persisted names unannotated and register those
+manually alongside the generated registrations.
 
-```go
-// evercore:event
-type UserCreatedEvent struct {
-  ...
-}
-```
-
-### Using the evercoregen tool
-
-To invoke the tool:
+From the module root, install the tool once and rerun generation after changing
+annotated types.
 
 ```bash
-go tool evercoregen  -output-dir=internal/generated -output-pkg=generated
+go get -tool github.com/kernelplex/evercore/cmd/evercoregen
+go tool evercoregen -output-dir=internal/generated -output-pkg=generated -legacy-init=false
 ```
+
+Import your module's `internal/generated` package and configure the store.
+
+```go
+registry := evercore.NewRegistry()
+generated.RegisterAll(registry)
+store.SetRegistry(registry)
+```
+
+The default `-legacy-init=true` keeps existing blank imports working by
+registering generated decoders globally. Use `-legacy-init=false` for explicit
+registration only. Generated aggregate constants retain struct names.
+Use `registry.AggregateTypes()` for warmup when the stream name differs.
 
 ## Testing
 

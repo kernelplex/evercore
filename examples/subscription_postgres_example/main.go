@@ -17,9 +17,7 @@ import (
 type PaymentState struct { Ref string; Status string }
 type PaymentAggregate struct{ evercore.StateAggregate[PaymentState] }
 
-//evercoregen:state_event
 type PaymentInitiated struct { Ref string; Status string }
-//evercoregen:state_event
 type PaymentSettled struct { Status string }
 
 func main() {
@@ -30,6 +28,12 @@ func main() {
 
     store, err := evercoreuri.Connect(dsn)
     if err != nil { log.Fatalf("connect: %v", err) }
+
+    registry := evercore.NewRegistry()
+    evercore.RegisterAggregate[PaymentAggregate](registry)
+    evercore.RegisterStateEvent[PaymentInitiated](registry)
+    evercore.RegisterStateEvent[PaymentSettled](registry)
+    store.SetRegistry(registry)
 
     // Seed a few payments
     err = store.WithContext(context.Background(), func(etx evercore.EventStoreContext) error {

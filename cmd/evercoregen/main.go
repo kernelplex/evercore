@@ -14,9 +14,10 @@ import (
 var templateFiles embed.FS
 
 type OutputConfig struct {
-	OutputDir string `json:"output_dir"`
-	OutputPkg string `json:"output_pkg"`
-	Verbose   bool   `json:"verbose"`
+	LegacyInit bool
+	OutputDir  string `json:"output_dir"`
+	OutputPkg  string `json:"output_pkg"`
+	Verbose    bool   `json:"verbose"`
 }
 
 type OutputData struct {
@@ -34,6 +35,7 @@ func main() {
 		showVersion bool
 	)
 
+	legacyInit := flag.Bool("legacy-init", true, "Register global decoders for legacy blank imports")
 	flag.StringVar(&outputDir, "output-dir", "", "Directory to write generated files (required)")
 	flag.StringVar(&outputPkg, "output-pkg", "", "Go package name for generated files (required)")
 	flag.BoolVar(&verbose, "verbose", false, "Enable verbose logging")
@@ -99,9 +101,10 @@ func main() {
 
 	output := OutputData{
 		Config: OutputConfig{
-			OutputDir: outputDir,
-			OutputPkg: outputPkg,
-			Verbose:   verbose,
+			LegacyInit: *legacyInit,
+			OutputDir:  outputDir,
+			OutputPkg:  outputPkg,
+			Verbose:    verbose,
 		},
 		ModuleName: moduleName,
 	}
