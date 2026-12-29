@@ -1,6 +1,6 @@
 # Evercore roadmap
 
-Items **1 through 5** are complete. Next up is **6**, event metadata. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
+Items **1 through 6** are complete. Next up is **7**, custom aggregate application. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
 
 Evercore already has a generic registry, optional code generation, and generic `store.InContext` and `store.InReadonlyContext` methods. Preserve these workflows and the ability to replay existing event streams.
 
@@ -103,10 +103,12 @@ evercore.RegisterUpcaster[UserCreatedV1, UserCreatedV2](
 
 ## 6. Event metadata
 
-- [ ] Add correlation ID, causation ID, actor ID, and optional string attributes.
-- [ ] Inherit metadata from the request context and define precedence for event-specific overrides.
-- [ ] Persist and retrieve metadata across all storage engines. Plan SQLite and PostgreSQL migrations that preserve historical events.
-- [ ] Expose metadata to subscribers and verify isolation between requests.
+See [metadata and migration guidance](README.md#event-metadata) and the [typed subscription example](examples/typed_subscription_example/main.go).
+
+- [x] Add correlation ID, causation ID, actor ID, and optional string attributes.
+- [x] Inherit metadata from the request context and define precedence for event-specific overrides.
+- [x] Persist and retrieve metadata across all storage engines. Plan SQLite and PostgreSQL migrations that preserve historical events.
+- [x] Expose metadata to subscribers and verify isolation between requests.
 
 ```go
 ctx = evercore.WithMetadata(ctx, evercore.EventMetadata{

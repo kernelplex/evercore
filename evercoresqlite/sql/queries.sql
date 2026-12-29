@@ -57,19 +57,20 @@ UPDATE aggregates SET natural_key=sqlc.arg(natural_key) WHERE id=sqlc.arg(aggreg
 --
 
 -- name: AddEvent :exec
-INSERT INTO events (aggregate_id, sequence, event_type_id, state, event_time, reference)
+INSERT INTO events (aggregate_id, sequence, event_type_id, state, event_time, reference, metadata)
 	VALUES(
 		sqlc.arg(aggregate_id), 
 		sqlc.arg(sequence),
 		sqlc.arg(event_type_id), 
 		sqlc.arg(state),
 		sqlc.arg(event_time),
-		sqlc.arg(reference)
+		sqlc.arg(reference),
+		sqlc.arg(metadata)
 	);
 
 
 -- name: GetEventsForAggregate :many
-SELECT e.id, sequence, et.name event_type, state, event_time, reference
+SELECT e.id, sequence, et.name event_type, state, event_time, reference, e.metadata
 FROM events e
 JOIN event_types AS et ON e.event_type_id = et.id
 WHERE e.aggregate_id = sqlc.arg(aggregate_id) AND sequence > sqlc.arg(after_sequence) 

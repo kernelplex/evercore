@@ -17,6 +17,7 @@ type Event[T any] struct {
 	AggregateID int64
 	Sequence    int64
 	Reference   string
+	Metadata    EventMetadata
 }
 
 // Subscribe runs a durable payload handler from the beginning or its saved
@@ -118,6 +119,7 @@ func (s *EventStore) SubscribeEvent[T any](ctx context.Context, name string, fil
 				AggregateID: raw.AggregateId,
 				Sequence:    raw.Sequence,
 				Reference:   raw.Reference,
+				Metadata:    raw.Metadata,
 			}
 			if err := handler(ctx, event); err != nil {
 				return fmt.Errorf("handle %q event %d: %w", raw.EventType, raw.EventID, err)

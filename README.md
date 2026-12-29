@@ -12,6 +12,7 @@ with strong typing and transaction safety.
 - Event sourcing fundamentals:
   - Event storage and replay
   - Snapshot support
+  - [Event metadata](#event-metadata) for tracing requests, causes, and actors
   - Optimistic concurrency control
 - Strong typing:
   - Generic aggregate state support (StateAggregate[T])
@@ -100,6 +101,9 @@ unless you want it to write sample data to a separate test database.
 
 ## Migrating an existing application
 
+For the event metadata release, [upgrade your database](#metadata-migration)
+before deploying readers and writers that use the new column.
+
 1. Record the exact event names already stored. Keep those names with
    `RegisterStateEventAs` or `RegisterEventAs` when only the Go type changes.
    For a schema change, [add an upcaster](#event-versioning-and-upcasting).
@@ -138,6 +142,62 @@ arguments. Both paths share event validation, sequencing, and snapshots.
 Without a registry, `Apply` requires an `EventState` such as `NewStateEvent(payload)`.
 If you implement `EventStoreContext` yourself, add the new `Apply` method
 to your implementation or mock.
+
+## Event metadata
+
+Attach request defaults with `WithMetadata` and pass the returned context
+to the write transaction. Use `WithEventMetadata` to override individual
+fields for one event. The event payload and `Reference` remain separate.
+
+```go
+ctx = evercore.WithMetadata(ctx, evercore.EventMetadata{
+    CorrelationID: "request-42",
+    ActorID:       "customer-7",
+    Attributes:    map[string]string{"channel": "web"},
+})
+
+err := store.WithContext(ctx, func(tx evercore.EventStoreContext) error {
+    account, err := evercore.Create[Account](tx)
+    if err != nil {
+        return err
+    }
+    return tx.Apply(account, AccountOpened{Email: "alice@example.com"},
+        evercore.WithEventMetadata(evercore.EventMetadata{
+            CausationID: "signup-command-9",
+            Attributes:  map[string]string{"plan": "trial"},
+        }))
+})
+```
+
+This event retains the request and actor IDs and both attributes. A child
+context inherits its parent's defaults. Nonempty IDs override earlier values,
+and attributes merge by key. For repeated options, the last supplied value
+for each key wins. Empty IDs inherit the earlier value. Use
+`evercore.MetadataFromContext(ctx)` to read a copy of the defaults.
+
+- `ApplyEventTo` inherits the request defaults. For `Publish` or `SaveState`,
+  set `SerializedEvent.Metadata` for event-specific overrides.
+- Read `event.Metadata` from a serialized event or a typed `Event[T]` envelope.
+  Upcasting changes only the payload. A subscriber's context belongs to the
+  runner, so pass correlation and causation IDs explicitly to follow-up writes.
+- Metadata is persisted with the event. Keep secrets out of attributes and
+  derive actor IDs from trusted application state.
+
+Run `go run ./examples/typed_subscription_example` to see the stored values
+in the [audit handler](examples/typed_subscription_example/main.go).
+
+### Metadata migration
+
+SQLite and PostgreSQL migration `20261229000000_event_metadata.sql` adds
+`events.metadata` as JSON text with a default of `{}`. Existing events load with
+empty metadata. The URI connector runs migrations automatically and returns
+migration failures. If you manage the database directly, call the engine
+package's `MigrateUp(db)` and check its error before opening the store.
+A downgrade drops the metadata column and discards its contents.
+
+The attributes map makes `SerializedEvent` and `StorageEngineEvent` non-comparable
+in Go. Use keyed struct literals and compare persisted events by ID, or compare
+individual fields and use `maps.Equal` for attributes.
 
 ## Typed aggregate helpers
 
@@ -402,7 +462,7 @@ err := store.SubscribeEvent(ctx, "account-audit",
 
 - `store.Subscribe` takes the same arguments and delivers just the payload.
   Both store methods use an empty subscription name for ephemeral delivery.
-- The envelope also carries `AggregateID`, `Sequence`, and `EventType`.
+- The envelope also carries `AggregateID`, `Sequence`, `EventType`, and [`Metadata`](#event-metadata).
   Use `ID` to deduplicate work. Each durable handler needs its own cursor name.
 - Omit `EventTypes` to receive all compatible versions. To select one stored
   version, supply its exact current or historical name. Aggregate type and

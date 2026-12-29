@@ -24,6 +24,9 @@ func TestSqliteDatastore(t *testing.T) {
 	iut := evercoresqlite.NewSqliteStorageEngine(db)
 	testSuite := evercoreenginetests.NewStorageEngineTestSuite(iut)
 	testSuite.RunTests(t)
+	t.Run("Metadata migration preserves historical events", func(t *testing.T) {
+		testSuite.CheckMetadataMigration(t, db, evercoresqlite.MigrateUp)
+	})
 }
 
 func TestSqliteDatasotreEventStoreIntegrationTests(t *testing.T) {

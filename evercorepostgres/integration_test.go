@@ -90,6 +90,9 @@ func TestPostgrtesDatastore(t *testing.T) {
 	iut := evercorepostgres.NewPostgresStorageEngine(db)
 	testSuite := evercoreenginetests.NewStorageEngineTestSuite(iut)
 	testSuite.RunTests(t)
+	t.Run("Metadata migration preserves historical events", func(t *testing.T) {
+		testSuite.CheckMetadataMigration(t, db, evercorepostgres.MigrateUp)
+	})
 
 	// Clear existing migrations
 	t.Log("Clearing any existing migrations.")

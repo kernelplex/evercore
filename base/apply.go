@@ -9,6 +9,7 @@ import (
 type applyOptions struct {
 	eventTime time.Time
 	reference string
+	metadata  EventMetadata
 }
 
 // ApplyOption configures a single Apply call. Later options take precedence.
@@ -53,5 +54,5 @@ func (etx *EventStoreContextType) Apply(agg Aggregate, event any, options ...App
 	for _, option := range options {
 		option(&opts)
 	}
-	return etx.ApplyEventTo(agg, state, opts.eventTime, opts.reference)
+	return etx.applyEvent(agg, state, opts)
 }
