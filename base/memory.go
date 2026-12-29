@@ -538,7 +538,7 @@ func (engine *MemoryStorageEngine) GetEventsForSubscription(tx StorageEngineTxIn
 				continue
 			}
 		}
-		if haveMulti {
+		if haveMulti && sub.EventTypeID == nil {
 			if !store.SubscriptionEventTypes[sub.ID][e.EventTypeID] {
 				continue
 			}

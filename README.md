@@ -286,6 +286,51 @@ Common building blocks
 - `Options`: tune batch size, poll interval, lease length (durable only), and owner name.
 - Delivery is at-least-once; keep handlers idempotent and persist side effects before returning.
 
+### Typed subscription handlers
+
+Register the event on the store before subscribing. Evercore uses its persisted
+name, including names supplied to `RegisterStateEventAs` or `RegisterEventAs`.
+For a state event, subscribe to the payload passed to `Apply`. For a custom
+event, use the exact registered type, including any pointer.
+
+```go
+err := evercore.Subscribe[AccountOpened](store, "welcome-email",
+    func(ctx context.Context, opened AccountOpened) error {
+        return sendWelcomeEmail(ctx, opened.Email)
+    })
+```
+
+This blocking helper starts a durable subscription from the beginning or its
+saved cursor. `evercore.SubscribeEvent` accepts an `evercore.Event[T]` handler
+when you also need metadata. Both package helpers use a background context.
+Use the store methods to control cancellation, filtering, starting position,
+and retries.
+
+```go
+err := store.SubscribeEvent(ctx, "account-audit",
+    evercore.SubscriptionFilter{AggregateType: "AccountState"},
+    evercore.StartFrom{Kind: evercore.StartBeginning},
+    evercore.Options{MaxRetries: 2, RetryDelay: time.Second},
+    func(ctx context.Context, event evercore.Event[AccountOpened]) error {
+        return recordOpening(ctx, event.ID, event.Timestamp, event.Data.Email, event.Reference)
+    })
+```
+
+- `store.Subscribe` takes the same arguments and delivers just the payload.
+  Both store methods use an empty subscription name for ephemeral delivery.
+- The envelope also carries `AggregateID`, `Sequence`, and `EventType`.
+  Use `ID` to deduplicate work. Each durable handler needs its own cursor name.
+- Omit `EventTypes` from the filter. An explicit filter must match the single
+  registered name. Aggregate type and natural key filters still apply.
+- Typed handlers default to one event per batch. A decoding or handler error
+  follows the same retry and dead-letter rules as a serialized batch. If you
+  increase `BatchSize`, earlier callbacks in a failed batch can run again.
+- Use `RunSubscription` or `RunEphemeralSubscription` for serialized batches
+  or multiple event types.
+
+Run the [typed example](examples/typed_subscription_example/main.go) with
+`go run ./examples/typed_subscription_example` to see both handlers in action.
+
 ### Durable subscriptions
 
 Use `EventStore.RunSubscription(ctx, name, filter, start, opts, handler)` to create or update the subscription metadata, claim the lease, and stream events:

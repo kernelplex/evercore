@@ -9,3 +9,7 @@ import (
 func TestMemoryReliability(t *testing.T) {
 	NewStorageEngineTestSuite(evercore.NewMemoryStorageEngine()).reliability(t)
 }
+
+func TestMemoryTypedSubscriptions(t *testing.T) {
+	NewStorageEngineTestSuite(evercore.NewMemoryStorageEngine()).typedSubscriptions(t)
+}

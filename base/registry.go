@@ -13,20 +13,22 @@ import (
 // Registry maps persisted event names to Go types. Finish registration before
 // sharing a registry between goroutines. Conflicting registrations panic.
 type Registry struct {
-	frozen     bool
-	decoders   map[string]EventDecoder
-	wrappers   map[reflect.Type]func(any) EventState
-	names      map[reflect.Type]string
-	aggregates map[string]reflect.Type
+	frozen      bool
+	decoders    map[string]EventDecoder
+	wrappers    map[reflect.Type]func(any) EventState
+	names       map[reflect.Type]string
+	customNames map[reflect.Type]string // Exact decoder result type, including pointer receivers.
+	aggregates  map[string]reflect.Type
 }
 
 // NewRegistry creates an empty registry for an application or test.
 func NewRegistry() *Registry {
 	return &Registry{
-		decoders:   make(map[string]EventDecoder),
-		wrappers:   make(map[reflect.Type]func(any) EventState),
-		names:      make(map[reflect.Type]string),
-		aggregates: make(map[string]reflect.Type),
+		decoders:    make(map[string]EventDecoder),
+		wrappers:    make(map[reflect.Type]func(any) EventState),
+		names:       make(map[reflect.Type]string),
+		customNames: make(map[reflect.Type]string),
+		aggregates:  make(map[string]reflect.Type),
 	}
 }
 
@@ -116,6 +118,7 @@ func RegisterEvent[T EventState](r *Registry) {
 func RegisterEventAs[T EventState](r *Registry, name string) {
 	r.requireMutable()
 	registerDecoder(r, name, func(event T) T { return event })
+	r.customNames[reflect.TypeFor[T]()] = name
 }
 
 func eventValueType(t reflect.Type) reflect.Type {

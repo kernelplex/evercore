@@ -1,6 +1,6 @@
 # Evercore roadmap
 
-Items **1 through 3** are complete. Next up is **4**, typed subscription handlers. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
+Items **1 through 4** are complete. Next up is **5**, event versioning and upcasting. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
 
 Evercore already has a generic registry, optional code generation, and generic `store.InContext` and `store.InReadonlyContext` methods. Preserve these workflows and the ability to replay existing event streams.
 
@@ -68,13 +68,15 @@ user, err := store.InReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyCon
 
 ## 4. Typed subscription handlers
 
-- [ ] Resolve persisted event names and decoders through the store registry, including explicit names.
-- [ ] Offer a payload-only callback and an event envelope with ID, timestamp, payload, and metadata.
-- [ ] Preserve existing serialized batch handlers, filters, leases, and cursor behavior.
-- [ ] Test handler failures, decoding errors, redelivery, and durable restart.
+See the [typed subscription example](examples/typed_subscription_example/main.go) and [delivery rules](README.md#typed-subscription-handlers).
+
+- [x] Resolve persisted event names and decoders through the store registry, including explicit names.
+- [x] Offer a payload-only callback and an event envelope with ID, timestamp, payload, and metadata.
+- [x] Preserve existing serialized batch handlers, filters, leases, and cursor behavior.
+- [x] Test handler failures, decoding errors, redelivery, and durable restart.
 
 ```go
-evercore.Subscribe[UserCreated](store, "welcome-email",
+err := evercore.Subscribe[UserCreated](store, "welcome-email",
     func(ctx context.Context, event UserCreated) error {
         return sendWelcomeEmail(event.Email)
     })
