@@ -124,13 +124,13 @@ func main() {
 ### PostgreSQL
 
 ```bash
-make integration-test-postgres
+just integration-test-postgres
 ```
 
 ### SQLite
 
 ```bash
-make integration-test-sqlite
+just integration-test-sqlite
 ```
 
 ### In-Memory
@@ -193,15 +193,15 @@ go tool evercoregen  -output-dir=internal/generated -output-pkg=generated
 Run all unit tests:
 
 ```bash
-make test
+just test
 ```
 
 Run integration tests:
 
 ```bash
-make integration-test  # All databases
-make integration-test-sqlite  # SQLite only
-make integration-test-postgres  # PostgreSQL only
+just integration-test  # All databases
+just integration-test-sqlite  # SQLite only
+just integration-test-postgres  # PostgreSQL only
 ```
 
 ## Subscriptions
@@ -286,10 +286,12 @@ _ = store.RunEphemeralSubscription(
 
 ## Development
 
+Install [just](https://just.systems/) and run `just --list` to see the available recipes. Running `just` builds evercoregen, generates the integration test code, and runs the unit tests.
+
 Use the scratch directory for experimentation:
 
 ```bash
-make scratch  # Runs scratch/main.go
+just scratch  # Runs scratch/main.go
 ```
 
 ## Architecture
