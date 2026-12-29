@@ -1,6 +1,6 @@
 # Evercore roadmap
 
-Items **1 through 7** are complete. Next up is **8**, the order management example. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
+Items **1 through 8** are complete. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
 
 Evercore already has a generic registry, optional code generation, and generic `store.InContext` and `store.InReadonlyContext` methods. Preserve these workflows and the ability to replay existing event streams.
 
@@ -128,7 +128,9 @@ See the [handler rules](README.md#custom-aggregate-application) and [inventory e
 
 ## 8. Complete order management example
 
-- [ ] Build a runnable `examples/orders/` application with domain commands, events, an order summary projection, and a notification subscriber.
-- [ ] Demonstrate registry setup, validation, typed creation and loading, and multiple events in one transaction.
-- [ ] Cover optimistic concurrency, durable subscription restart, event upgrades, and snapshot recovery.
-- [ ] Include tests and README instructions for running the example locally.
+See the [orders walkthrough](README.md#order-management-example).
+
+- [x] Build a runnable `examples/orders/` application with domain commands, events, an order summary projection, and a notification subscriber.
+- [x] Demonstrate registry setup, validation, typed creation and loading, and multiple events in one transaction.
+- [x] Cover optimistic concurrency, durable subscription restart, event upgrades, and snapshot recovery.
+- [x] Include tests and README instructions for running the example locally.
