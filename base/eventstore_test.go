@@ -2,6 +2,7 @@ package evercore
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -92,5 +93,33 @@ func (s *EventStoreTestScenarios) CreateUserAggregate(t *testing.T) {
 
 	if err != nil {
 		t.Errorf("Unexpected error: %v", err)
+	}
+}
+
+type failingTransactionEngine struct {
+	StorageEngine
+	err error
+}
+
+func (e failingTransactionEngine) GetTransactionInfo() (StorageEngineTxInfo, error) {
+	return nil, e.err
+}
+
+func TestInContextTransactionFailure(t *testing.T) {
+	want := errors.New("transaction unavailable")
+	store := NewEventStore(failingTransactionEngine{err: want})
+	result, err := store.InContext(t.Context(), func(EventStoreContext) (int, error) {
+		t.Fatal("callback ran without a transaction")
+		return 1, nil
+	})
+	if result != 0 || !errors.Is(err, want) {
+		t.Fatalf("got (%d, %v), want zero and transaction error", result, err)
+	}
+
+	value, err := store.InReadonlyContext(t.Context(), func(EventStoreReadonlyContext) (string, error) {
+		return "ok", nil
+	})
+	if err != nil || value != "ok" {
+		t.Fatalf("read-only callback returned (%q, %v)", value, err)
 	}
 }

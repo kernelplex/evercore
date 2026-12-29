@@ -1,6 +1,6 @@
 module github.com/kernelplex/evercore
 
-go 1.25.0
+go 1.27.0
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.8.1

@@ -48,7 +48,7 @@ func (s *IntegrationTestSuite) createNewUser(t *testing.T) {
 	ctx := context.Background()
 	eventStore := s.eventStore
 
-	uat, err := evercore.InContext(ctx, eventStore, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
+	uat, err := eventStore.InContext(ctx, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
 
 		aggregate := user.UserAggregate{}
 		err := etx.CreateAggregateWithKeyInto(&aggregate, sampleUser.Email)
@@ -91,7 +91,7 @@ func (s *IntegrationTestSuite) updateExistingUser(t *testing.T) {
 	newFirstName := "Carlos"
 	newDisplayName := "Carlos Chavez"
 
-	uat, err := evercore.InContext(ctx, eventStore, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
+	uat, err := eventStore.InContext(ctx, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
 		aggregate := user.UserAggregate{}
 
 		// Load existing user
@@ -129,7 +129,7 @@ func (s *IntegrationTestSuite) createNewUserWithExistingEmail(t *testing.T) {
 	ctx := context.Background()
 	eventStore := s.eventStore
 
-	_, err := evercore.InContext(ctx, eventStore, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
+	_, err := eventStore.InContext(ctx, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
 		aggregate := user.UserAggregate{}
 		err := etx.CreateAggregateWithKeyInto(&aggregate, sampleUser.Email)
 
@@ -156,7 +156,7 @@ func (s *IntegrationTestSuite) changeUserNaturalKey(t *testing.T) {
 	newDisplayName := "Carlos Chavez"
 	newEmail := "carlos.chavez@example.com"
 
-	_, err := evercore.InContext(ctx, eventStore, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
+	_, err := eventStore.InContext(ctx, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
 		aggregate := user.UserAggregate{}
 
 		// Load existing user
@@ -187,7 +187,7 @@ func (s *IntegrationTestSuite) changeUserNaturalKey(t *testing.T) {
 	})
 	assert.NoError(t, err)
 
-	retrievedUser, err := evercore.InContext(ctx, eventStore, func(etx evercore.EventStoreContext) (*user.UserAggregate, error) {
+	retrievedUser, err := eventStore.InReadonlyContext(ctx, func(etx evercore.EventStoreReadonlyContext) (*user.UserAggregate, error) {
 		aggregate := user.UserAggregate{}
 		err := etx.LoadStateByKeyInto(&aggregate, newEmail)
 		if err != nil {

@@ -24,6 +24,8 @@ with strong typing and transaction safety.
 
 ## Quick Start
 
+Evercore requires Go 1.27 or later.
+
 The evercoregen tool generates boilerplate code for your
 aggregates and events. First mark your types with these
 annotations:
@@ -145,7 +147,7 @@ The evercoregen tool can be used to automatically generate the
 event and aggregate lists as well as build an event decoder
 for your project.
 
-To install the tool in your project (go v1.24+):
+To install the tool in your project (Go 1.27+):
 
 ```bash
  go get --tool github.com/kernelplex/evercore/cmd/evercoregen/

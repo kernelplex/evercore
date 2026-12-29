@@ -43,27 +43,34 @@ type readonlyContextFuncReturns[T any] func(ctx EventStoreReadonlyContext) (T, e
 type contextFunc func(ctx EventStoreContext) error
 type contextFuncReturns[T any] func(ctx EventStoreContext) (T, error)
 
-// Executes a function within a readonly context returning a value.
+// InReadonlyContext runs exec with read-only access to the store.
+//
+// Deprecated: Use store.InReadonlyContext instead.
 func InReadonlyContext[T any](ctx context.Context, store *EventStore, exec readonlyContextFuncReturns[T]) (T, error) {
-
-	// Initialize the context
-	context := newEventStoreReadonlyContextType(store, ctx)
-
-	// Execute the callback
-	return exec(context)
+	return store.InReadonlyContext(ctx, exec)
 }
 
-// Executes a function callback that returns a value after the context
-// complets.  This is the similar to the EventStore.Incontext method
-// except it allows a return value after completion.
+// InContext runs exec in a transaction.
+//
+// Deprecated: Use store.InContext instead.
 func InContext[T any](ctx context.Context, store *EventStore, exec contextFuncReturns[T]) (T, error) {
+	return store.InContext(ctx, exec)
+}
 
+// InReadonlyContext returns the result of exec without starting a write transaction.
+func (store *EventStore) InReadonlyContext[T any](ctx context.Context, exec readonlyContextFuncReturns[T]) (T, error) {
+	return exec(newEventStoreReadonlyContextType(store, ctx))
+}
+
+// InContext runs exec in a transaction and returns its result.
+// It commits only if exec and saving the captured events and snapshots succeed.
+func (store *EventStore) InContext[T any](ctx context.Context, exec contextFuncReturns[T]) (T, error) {
 	transaction, err := store.storageEngine.GetTransactionInfo()
-	defer transaction.Rollback()
 	if err != nil {
 		var result T
 		return result, fmt.Errorf("failed to get transaction info in InContext: %w", err)
 	}
+	defer transaction.Rollback()
 
 	// Initialize the context
 	context := newEventStoreContextType(store, ctx, transaction)
@@ -86,52 +93,20 @@ func InContext[T any](ctx context.Context, store *EventStore, exec contextFuncRe
 	return result, nil
 }
 
-// Executes a callback function within a readonly context
+// WithReadonlyContext runs exec with read-only access to the store.
 func (store *EventStore) WithReadonlyContext(ctx context.Context, exec readonlyContextFunc) error {
-
-	// Initialize the context
-	context := newEventStoreReadonlyContextType(store, ctx)
-
-	// Execute the callback
-	err := exec(context)
-	if err != nil {
-		return err
-	}
-	return nil
+	_, err := store.InReadonlyContext(ctx, func(etx EventStoreReadonlyContext) (struct{}, error) {
+		return struct{}{}, exec(etx)
+	})
+	return err
 }
 
-// Executes a function inside a context
-// This is used to ensure the all events and snapshots are written after
-// the context completes or that they are not written when an error
-// happens.
+// WithContext runs exec in a transaction using the same commit rules as InContext.
 func (store *EventStore) WithContext(ctx context.Context, exec contextFunc) error {
-	transaction, err := store.storageEngine.GetTransactionInfo()
-	if err != nil {
-		return fmt.Errorf("failed to get transaction info in WithContext: %w", err)
-	}
-	defer transaction.Rollback()
-
-	// Initialize the context
-	context := newEventStoreContextType(store, ctx, transaction)
-
-	// Execute the callback
-	err = exec(context)
-	if err != nil {
-		return err
-	}
-
-	// Write events to storage engine
-	err = store.SaveState(context.context, transaction, context.capturedEvents, context.snapshots)
-	if err != nil {
-		return fmt.Errorf("failed to save state in WithContext: %w", err)
-	}
-
-	err = transaction.Commit()
-	if err != nil {
-		return fmt.Errorf("failed to commit transaction in WithContext: %w", err)
-	}
-
-	return nil
+	_, err := store.InContext(ctx, func(etx EventStoreContext) (struct{}, error) {
+		return struct{}{}, exec(etx)
+	})
+	return err
 }
 
 // This is used at the end of a context to save all the events and snapshots

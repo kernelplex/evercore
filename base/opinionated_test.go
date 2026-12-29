@@ -233,7 +233,7 @@ func (c *OpinionatedTestCases) CreateUser(t *testing.T) {
 
 func (c *OpinionatedTestCases) LoadUser(t *testing.T) {
 	ctx := context.Background()
-	email, err := evercore.InContext(ctx, c.store, func(etx evercore.EventStoreContext) (string, error) {
+	email, err := c.store.InReadonlyContext(ctx, func(etx evercore.EventStoreReadonlyContext) (string, error) {
 		user := UserAggregate{}
 		err := etx.LoadStateInto(&user, c.sampleUserId)
 		if err != nil {
