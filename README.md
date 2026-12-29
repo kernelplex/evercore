@@ -94,6 +94,7 @@ unless you want it to write sample data to a separate test database.
 | Command | What to look for |
 | --- | --- |
 | `go run ./examples/user_example` | Create a user, update by email, and reload by ID in SQLite. |
+| `go run ./examples/custom_aggregate_example` | Combine automatic label updates with a running inventory total and replay the stream. |
 | `go run ./examples/typed_subscription_example` | Two durable handlers read the same event, one with metadata. |
 | `go run ./examples/subscription_example` | Read raw JSON for the two shipped orders in a filtered batch. |
 | `go run ./examples/ephemeral_subscription_example` | Rebuild a cache from creates, an update, and a deletion. |
@@ -142,6 +143,57 @@ arguments. Both paths share event validation, sequencing, and snapshots.
 Without a registry, `Apply` requires an `EventState` such as `NewStateEvent(payload)`.
 If you implement `EventStoreContext` yourself, add the new `Apply` method
 to your implementation or mock.
+
+## Custom aggregate application
+
+By default, `StateAggregate[T]` copies matching fields from a state event into
+`State`. For operations such as adding inventory, implement
+`evercore.StateEventHandler` on **the state type**. The same method runs on a
+freshly created aggregate, during replay, and for events after a snapshot.
+
+```go
+type StockState struct {
+    Label string
+    Units int
+}
+
+type Stock struct{ evercore.StateAggregate[StockState] }
+type Labeled struct{ Label string }
+type UnitsAdded struct{ Units int }
+
+func (s *StockState) HandleEvent(event any, at time.Time, ref string) (bool, error) {
+    switch e := event.(type) {
+    case UnitsAdded:
+        s.Units += e.Units
+        return true, nil
+    default:
+        return false, nil
+    }
+}
+```
+
+Register both payloads with `RegisterStateEvent`. The hook receives the
+unwrapped payload, so two additions of 4 and 3 leave 7 units. Returning
+`false, nil` for `Labeled` lets Evercore copy the label automatically.
+
+| Handler result | Behavior |
+| --- | --- |
+| `true, nil` | The handler completed the update. Evercore skips field copying. |
+| `false, nil` | State events use matching-field updates. Unhandled custom events return `ErrEventStateIsNotAStateEvent`. |
+| Any non-nil error | Application or replay stops. A failed write does not advance the sequence or stage the event. |
+
+Custom events registered with `RegisterEvent` reach the hook directly. Pass the
+same concrete type you registered, including pointer receivers. Unknown
+persisted names fail decoding before the hook runs. To reject an unexpected
+state payload, return an error in the default branch.
+
+Use the supplied event time and reference for deterministic updates. Validate
+before mutating state, since errors do not undo in-memory changes. Keep
+external effects in subscribers. Existing aggregate overrides of
+`ApplyEventState` retain control and can delegate to the embedded method.
+
+Run the [inventory example](examples/custom_aggregate_example/main.go) with
+`go run ./examples/custom_aggregate_example`.
 
 ## Event metadata
 

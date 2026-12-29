@@ -174,18 +174,6 @@ func TestApplyEventStateForNonStateEvents(t *testing.T) {
 	aggregate.State.LastName = "Harvey"
 	aggregate.State.Active = false
 
-	/*
-		aggregate.HandleOtherEvents = func(eventState EventState, eventTime time.Time, reference string) error {
-			switch event := eventState.(type) {
-			case SetActiveEvent:
-				aggregate.State.Active = event.Active
-				return nil
-			default:
-				return fmt.Errorf("unknown event type %s", event.GetEventType())
-			}
-		}
-	*/
-
 	event := NewActiveEvent(true)
 
 	err := aggregate.ApplyEventState(event, time.Now(), "")

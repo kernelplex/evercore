@@ -1,6 +1,6 @@
 # Evercore roadmap
 
-Items **1 through 6** are complete. Next up is **7**, custom aggregate application. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
+Items **1 through 7** are complete. Next up is **8**, the order management example. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
 
 Evercore already has a generic registry, optional code generation, and generic `store.InContext` and `store.InReadonlyContext` methods. Preserve these workflows and the ability to replay existing event streams.
 
@@ -119,10 +119,12 @@ ctx = evercore.WithMetadata(ctx, evercore.EventMetadata{
 
 ## 7. Custom aggregate application
 
-- [ ] Retain automatic matching-field updates for simple `StateAggregate[T]` use cases.
-- [ ] Provide a small hook for explicit event handling without reimplementing the full aggregate interface.
-- [ ] Define how custom handling interacts with automatic updates and unknown event types.
-- [ ] Verify that applying events live and replaying the same stream produce identical state.
+See the [handler rules](README.md#custom-aggregate-application) and [inventory example](examples/custom_aggregate_example/main.go).
+
+- [x] Retain automatic matching-field updates for simple `StateAggregate[T]` use cases.
+- [x] Provide a small hook for explicit event handling without reimplementing the full aggregate interface.
+- [x] Define how custom handling interacts with automatic updates and unknown event types.
+- [x] Verify that applying events live and replaying the same stream produce identical state.
 
 ## 8. Complete order management example
 
