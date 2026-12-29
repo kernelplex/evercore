@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log"
 	"time"
 
@@ -55,36 +56,37 @@ func main() {
 	evercore.RegisterStateEvent[UserUpdatedEvent](registry)
 	store.SetRegistry(registry)
 
-	// Run operations in a transaction
-	const username = "John"
-	const email = "john@example.com"
-	const isActive = true
-	user := UserAggregate{}
-	err = store.WithContext(context.Background(), func(etx evercore.EventStoreContext) error {
-		err := etx.CreateAggregateInto(&user)
-		if err != nil {
-			return err
+	ctx := context.Background()
+	created := UserCreatedEvent{Username: "John", Email: "john@example.com", IsActive: true}
+
+	// Go infers int64 from the callback's return type.
+	userID, err := store.InContext(ctx, func(tx evercore.EventStoreContext) (int64, error) {
+		var user UserAggregate
+		if err := tx.CreateAggregateInto(&user); err != nil {
+			return 0, err
 		}
-		createdEvent := evercore.NewStateEvent(UserCreatedEvent{
-			Username: username,
-			Email:    email,
-			IsActive: isActive,
-		})
-		err = etx.ApplyEventTo(&user, createdEvent, time.Now().UTC(), "")
-		return err
+		if err := tx.ApplyEventTo(&user, evercore.NewStateEvent(created), time.Now().UTC(), ""); err != nil {
+			return 0, err
+		}
+		return user.GetId(), nil
 	})
-
 	if err != nil {
-		log.Fatalf("Transaction failed: %v", err)
+		log.Fatalf("Create user: %v", err)
 	}
 
-	if user.State.Username != username {
-		log.Fatalf("Expected username to be %s, got %s", username, user.State.Username)
+	// Replay the committed events into a fresh aggregate and return its state.
+	state, err := store.InReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyContext) (UserState, error) {
+		var user UserAggregate
+		if err := tx.LoadStateInto(&user, userID); err != nil {
+			return UserState{}, err
+		}
+		return user.State, nil
+	})
+	if err != nil {
+		log.Fatalf("Load user: %v", err)
 	}
-	if user.State.Email != email {
-		log.Fatalf("Expected email to be %s, got %s", email, user.State.Email)
+	if state != UserState(created) {
+		log.Fatalf("Unexpected user state: %+v", state)
 	}
-	if user.State.IsActive != isActive {
-		log.Fatalf("Expected isActive to be %t, got %t", isActive, user.State.IsActive)
-	}
+	fmt.Printf("User %d: %s <%s> (active: %t)\n", userID, state.Username, state.Email, state.IsActive)
 }

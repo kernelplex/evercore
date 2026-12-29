@@ -55,28 +55,43 @@ func main() {
     store.SetRegistry(registry)
 
     ctx := context.Background()
-    var user User
-    err := store.WithContext(ctx, func(tx evercore.EventStoreContext) error {
+    userID, err := store.InContext(ctx, func(tx evercore.EventStoreContext) (int64, error) {
+        var user User
         if err := tx.CreateAggregateWithKeyInto(&user, "alice"); err != nil {
-            return err
+            return 0, err
         }
         event := evercore.NewStateEvent(UserCreated{Name: "Alice"})
-        return tx.ApplyEventTo(&user, event, time.Now(), "")
+        if err := tx.ApplyEventTo(&user, event, time.Now(), ""); err != nil {
+            return 0, err
+        }
+        return user.GetId(), nil
     })
     if err != nil {
         log.Fatal(err)
     }
 
-    var loaded User
-    err = store.WithReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyContext) error {
-        return tx.LoadStateInto(&loaded, user.GetId())
+    name, err := store.InReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyContext) (string, error) {
+        var loaded User
+        if err := tx.LoadStateInto(&loaded, userID); err != nil {
+            return "", err
+        }
+        return loaded.State.Name, nil
     })
     if err != nil {
         log.Fatal(err)
     }
-    fmt.Println(loaded.State.Name) // Alice
+    fmt.Println(name) // Alice
 }
 ```
+
+Go infers each method's result type from the callback. Here, `InContext`
+returns an `int64` ID. Check the error before using it because saving or
+committing can still fail after the callback returns. `InReadonlyContext`
+returns a `string` without starting a write transaction. For callbacks that
+return only an error, use `WithContext` or `WithReadonlyContext`.
+
+The [SQLite user example](examples/user_example/main.go) returns a complete
+`UserState` from the read callback. Run it with `go run ./examples/user_example`.
 
 ## Registries
 
