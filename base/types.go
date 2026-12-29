@@ -20,7 +20,7 @@ type IdNameMap map[int64]string
 // Represents an event to be published with the state serialized.
 type SerializedEvent struct {
     // EventID is the global, monotonically increasing id from the events table.
-    // It may be zero when events are loaded by-aggregate (not via event_log).
+    // It can be zero before the event is persisted.
     EventID    int64
     AggregateId int64
     EventType   string
@@ -51,7 +51,7 @@ type Subscription struct {
 func DecodeEventStateTo[U any](e SerializedEvent, state *U) error {
 	err := json.Unmarshal([]byte(e.State), state)
 	if err != nil {
-		return err
+		return decodeError(e, err)
 	}
 	return nil
 }

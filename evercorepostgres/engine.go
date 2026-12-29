@@ -327,6 +327,7 @@ func (s *PostgresStorageEngine) GetEventsForAggregate(tx evercore.StorageEngineT
 
 	for _, eventRow := range eventRows {
 		event := evercore.SerializedEvent{
+			EventID:     eventRow.ID,
 			AggregateId: aggregateId,
 			EventType:   eventRow.EventType,
 			Sequence:    eventRow.Sequence,
@@ -357,7 +358,11 @@ func (s *PostgresStorageEngine) WriteState(tx evercore.StorageEngineTxInfo, ctx 
 
 		err := queries.AddEvent(ctx, addEventParams)
 		if err != nil {
-			return WrapError("failed to add event", err)
+			wrapped := WrapError("failed to add event", err)
+			if strings.Contains(err.Error(), "events_aggregate_id_sequence_key") {
+				return fmt.Errorf("%w: aggregate %d sequence %d: %w", evercore.ErrConcurrencyConflict, event.AggregateID, event.Sequence, wrapped)
+			}
+			return wrapped
 		}
 	}
 

@@ -1,16 +1,19 @@
 package evercore
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Registry maps persisted event names to Go types. Finish registration before
 // sharing a registry between goroutines. Conflicting registrations panic.
 type Registry struct {
+	frozen     bool
 	decoders   map[string]EventDecoder
 	wrappers   map[reflect.Type]func(any) EventState
 	names      map[reflect.Type]string
@@ -27,9 +30,60 @@ func NewRegistry() *Registry {
 	}
 }
 
+// Validate checks registration constraints shared by the storage engines.
+func (r *Registry) Validate() error {
+	if r == nil || r.decoders == nil {
+		return fmt.Errorf("evercore: initialize the registry with NewRegistry")
+	}
+	for _, name := range append(r.AggregateTypes(), r.EventTypes()...) {
+		if !utf8.ValidString(name) || strings.ContainsRune(name, 0) || utf8.RuneCountInString(name) > 64 {
+			return fmt.Errorf("evercore: invalid persisted type name %q (maximum 64 characters)", name)
+		}
+	}
+	for t := range r.wrappers {
+		if eventValueType(t).Kind() != reflect.Struct {
+			return fmt.Errorf("evercore: state event payload %v must be a struct or pointer to a struct", t)
+		}
+	}
+	for t := range r.names {
+		if t.Kind() == reflect.Interface {
+			return fmt.Errorf("evercore: event %v must be a concrete type", t)
+		}
+	}
+	return nil
+}
+
+// Freeze validates the registry and permanently closes registration. Call it
+// before sharing a standalone registry. SetRegistry does this automatically.
+func (r *Registry) Freeze() error {
+	if r != nil && r.frozen {
+		return nil
+	}
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	r.frozen = true
+	return nil
+}
+
+func (r *Registry) requireMutable() {
+	if r.frozen {
+		panic("evercore: registry is frozen")
+	}
+}
+
+func (r *Registry) mustFreeze() {
+	if r != nil {
+		if err := r.Freeze(); err != nil {
+			panic(err)
+		}
+	}
+}
+
 // RegisterAggregate records the stream name for Warmup. For aggregate structs
 // GetAggregateType must be callable on a pointer to the zero value.
 func RegisterAggregate[T any](r *Registry) {
+	r.requireMutable()
 	t := reflect.TypeFor[T]()
 	name := t.Name()
 	if agg, ok := any(new(T)).(interface{ GetAggregateType() string }); ok {
@@ -48,6 +102,7 @@ func RegisterStateEvent[T any](r *Registry) {
 
 // RegisterStateEventAs uses name for both ApplyEventTo and replay.
 func RegisterStateEventAs[T any](r *Registry, name string) {
+	r.requireMutable()
 	registerDecoder(r, name, NewStateEvent[T])
 	r.wrappers[reflect.TypeFor[T]()] = func(payload any) EventState { return NewStateEvent(payload.(T)) }
 }
@@ -59,6 +114,7 @@ func RegisterEvent[T EventState](r *Registry) {
 
 // RegisterEventAs uses name for both ApplyEventTo and replay.
 func RegisterEventAs[T EventState](r *Registry, name string) {
+	r.requireMutable()
 	registerDecoder(r, name, func(event T) T { return event })
 }
 
@@ -81,7 +137,7 @@ func registerDecoder[T any, E EventState](r *Registry, name string, wrap func(T)
 	r.decoders[name] = func(ev SerializedEvent) (EventState, error) {
 		var payload T
 		if err := DecodeEventStateTo(ev, &payload); err != nil {
-			return nil, fmt.Errorf("decode %q: %w", name, err)
+			return nil, err
 		}
 		return wrap(payload), nil
 	}
@@ -97,19 +153,28 @@ func (r *Registry) AggregateTypes() []string { return slices.Sorted(maps.Keys(r.
 func (r *Registry) DecodeEvent(ev SerializedEvent) (bool, EventState, error) {
 	decoder := r.decoders[ev.EventType]
 	if decoder == nil {
-		return false, nil, fmt.Errorf("no decoder could handle event type %s", ev.EventType)
+		return false, nil, decodeError(ev, fmt.Errorf("no decoder could handle event type %s", ev.EventType))
 	}
 	event, err := decoder(ev)
+	if err != nil {
+		return false, nil, decodeError(ev, err)
+	}
 	_, state := event.(iStateEvent)
-	return state, event, err
+	return state, event, nil
 }
 
 // SetRegistry configures writing and replay before the store is used.
 // A nil registry restores legacy global decoding.
-func (s *EventStore) SetRegistry(r *Registry) { s.registry = r }
+func (s *EventStore) SetRegistry(r *Registry) {
+	r.mustFreeze()
+	s.registry = r
+}
 
 // SetRegistry configures standalone decoding and contexts without a store registry.
-func (a *StateAggregate[T]) SetRegistry(r *Registry)  { a.registry = r }
+func (a *StateAggregate[T]) SetRegistry(r *Registry) {
+	r.mustFreeze()
+	a.registry = r
+}
 func (a *StateAggregate[T]) eventRegistry() *Registry { return a.registry }
 func (s *EventStore) eventRegistry() *Registry        { return s.registry }
 
@@ -121,4 +186,25 @@ func (etx *EventStoreContextType) registryFor(agg Aggregate) *Registry {
 		return a.eventRegistry()
 	}
 	return nil
+}
+
+// DecodeError identifies an unreadable event without including its payload.
+type DecodeError struct {
+	EventID     int64
+	EventType   string
+	AggregateID int64
+	Err         error
+}
+
+func (e *DecodeError) Error() string {
+	return fmt.Sprintf("decode event ID %d type %q aggregate ID %d: %v", e.EventID, e.EventType, e.AggregateID, e.Err)
+}
+func (e *DecodeError) Unwrap() error { return e.Err }
+
+func decodeError(ev SerializedEvent, err error) error {
+	var existing *DecodeError
+	if errors.As(err, &existing) {
+		return err
+	}
+	return &DecodeError{EventID: ev.EventID, EventType: ev.EventType, AggregateID: ev.AggregateId, Err: err}
 }

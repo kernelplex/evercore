@@ -325,6 +325,7 @@ func (s *SqliteStorageEngine) GetEventsForAggregate(tx evercore.StorageEngineTxI
 
 	for _, eventRow := range eventRows {
 		event := evercore.SerializedEvent{
+			EventID:     eventRow.ID,
 			AggregateId: aggregateId,
 			EventType:   eventRow.EventType,
 			Sequence:    eventRow.Sequence,
@@ -355,7 +356,11 @@ func (s *SqliteStorageEngine) WriteState(tx evercore.StorageEngineTxInfo, ctx co
 
 		err := queries.AddEvent(ctx, addEventParams)
 		if err != nil {
-			return WrapError("failed to add event", err)
+			wrapped := WrapError("failed to add event", err)
+			if strings.Contains(err.Error(), "UNIQUE constraint failed: events.aggregate_id, events.sequence") {
+				return fmt.Errorf("%w: aggregate %d sequence %d: %w", evercore.ErrConcurrencyConflict, event.AggregateID, event.Sequence, wrapped)
+			}
+			return wrapped
 		}
 	}
 

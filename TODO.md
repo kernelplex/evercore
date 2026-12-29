@@ -1,6 +1,6 @@
 # Evercore roadmap
 
-Items **1 and 2** are complete. Complete **3** before a stable release. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
+Items **1 through 3** are complete. Next up is **4**, typed subscription handlers. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
 
 Evercore already has a generic registry, optional code generation, and generic `store.InContext` and `store.InReadonlyContext` methods. Preserve these workflows and the ability to replay existing event streams.
 
@@ -57,14 +57,14 @@ user, err := store.InReadonlyContext(ctx, func(tx evercore.EventStoreReadonlyCon
 
 ## 3. Transaction and concurrency reliability
 
-- [ ] Validate registry configuration at startup and prevent mutation after initialization.
-- [ ] Audit type ID caches for concurrent access and test with the race detector.
-- [ ] Implement rollback in the memory engine. Verify failed transactions leave no new streams, key changes, events, or snapshots.
-- [ ] Make optimistic concurrency conflicts identifiable with `errors.Is` or `errors.As` across engines.
-- [ ] Make snapshot frequency configurable and define how to recover from outdated snapshot schemas.
-- [ ] Include event ID, event type, and aggregate ID in decoding errors while preserving the cause.
-- [ ] Add configurable subscription retries and dead-letter handling. Define when a failed event advances the cursor.
-- [ ] Expand shared behavioral tests across memory, SQLite, and PostgreSQL, including rollback, competing writes, and replay.
+- [x] Validate registry configuration at startup and prevent mutation after initialization.
+- [x] Audit type ID caches for concurrent access and test with the race detector.
+- [x] Implement rollback in the memory engine. Verify failed transactions leave no new streams, key changes, events, or snapshots.
+- [x] Make optimistic concurrency conflicts identifiable with `errors.Is` or `errors.As` across engines.
+- [x] Make snapshot frequency configurable and define how to recover from outdated snapshot schemas.
+- [x] Include event ID, event type, and aggregate ID in decoding errors while preserving the cause.
+- [x] Add configurable subscription retries and dead-letter handling. Define when a failed event advances the cursor.
+- [x] Expand shared behavioral tests across memory, SQLite, and PostgreSQL, including rollback, competing writes, and replay.
 
 ## 4. Typed subscription handlers
 

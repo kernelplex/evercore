@@ -30,6 +30,19 @@ type Event struct {
 	Reference   string
 }
 
+type EventLog struct {
+	ID              int64
+	AggregateID     int64
+	NaturalKey      sql.NullString
+	Sequence        int64
+	AggregateTypeID int64
+	AggregateType   string
+	EventTypeID     int64
+	EventType       string
+	EventTime       time.Time
+	State           string
+}
+
 type EventType struct {
 	ID   int64
 	Name string

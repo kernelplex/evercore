@@ -80,6 +80,7 @@ func (s *StorageEngineTestSuite) RunTests(t *testing.T) {
 	t.Run("Subscription multi-type filtering", s.testGetEventsForSubscription_MultiEventTypes)
 	t.Run("Subscription aggregate key filtering", s.testGetEventsForSubscription_AggregateKey)
 	t.Run("Max and first event id helpers", s.testGetMaxAndFirstEventId)
+	t.Run("Rollback, competing writes and replay", s.reliability)
 
 }
 
@@ -600,6 +601,15 @@ func (s *StorageEngineTestSuite) getEvents(t *testing.T) {
 		t.Errorf("Failed to get events: %v", err)
 	}
 
+	if len(events) != len(s.capturedEvents) {
+		t.Fatalf("expected %d events, got %d", len(s.capturedEvents), len(events))
+	}
+	for i, event := range events {
+		if event.EventID <= 0 || (i > 0 && event.EventID <= events[i-1].EventID) {
+			t.Fatalf("invalid event ID %d", event.EventID)
+		}
+		s.capturedEvents[i].EventID = event.EventID
+	}
 	if !reflect.DeepEqual(s.capturedEvents, events) {
 		t.Errorf("Incorrect events received")
 		t.Errorf("Expected: %+v", s.capturedEvents)

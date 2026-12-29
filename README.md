@@ -132,7 +132,11 @@ aggregate requires a constructor, pass the initialized instance to the existing
 ## Registries
 
 Configure the registry and store at startup before sharing them across goroutines.
-Each store can have its own registry. Registration panics on empty names,
+Each store can have its own registry. `SetRegistry` validates and freezes the
+registry. Call `registry.Freeze()` first if you want to handle validation
+errors explicitly. `registry.Validate()` checks the configuration without
+freezing it. Persisted names must fit 64 characters, and state payloads must
+be structs or pointers to structs. Registration panics after freezing or on empty names,
 duplicate names within a category, or a second name for the same event type.
 
 | Registration | Purpose |
@@ -159,6 +163,40 @@ To preload type IDs, call `store.Warmup(ctx, registry.AggregateTypes(), registry
 and check the returned error. Aggregate registration uses `GetAggregateType()`
 on a pointer to the zero value when available. For `StateAggregate[UserState]`
 the default stream name is `UserState`.
+
+## Transactions, conflicts, and replay
+
+Return an error from the write callback to roll back. The in-memory engine
+serializes writers from their first mutation until commit or rollback. Readers
+can access committed data during a write. Keep transactions short and avoid
+nested writes. Use engine methods for concurrent access to memory storage.
+
+A failed transaction leaves any Go objects modified by the callback in memory.
+Discard them and reload before retrying. With all three engines, a competing
+write to the same aggregate sequence satisfies
+`errors.Is(err, evercore.ErrConcurrencyConflict)`. Reload the aggregate in a
+fresh transaction and recheck business rules before applying the command again.
+Duplicate natural keys are separate errors.
+
+Replay errors from event decoding expose `*evercore.DecodeError` through
+`errors.As`. Its `EventID`, `EventType`, and `AggregateID` locate the stored
+record. The original decoder error remains available through unwrapping.
+
+### Snapshot recovery
+
+By default, the aggregate controls snapshot frequency. `StateAggregate` takes
+a snapshot every ten events. To override this for a store, configure it before use.
+
+```go
+store.SetSnapshotPolicy(evercore.SnapshotPolicy{Frequency: 50, Version: 2})
+```
+
+A frequency of zero disables automatic snapshot writes. Version zero uses the
+original unversioned format. A positive version adds a marker to snapshot text.
+Bump the version when changing the schema. If the latest snapshot has another
+version, Evercore replays the full stream and writes a replacement at the next
+snapshot interval. Keep historical events and their decoders available.
+Deploy readers that understand versioning before enabling versioned writes.
 
 ## Storage Backends
 
@@ -285,6 +323,33 @@ Tips
 - Always wrap the call in a retry loop to handle `evercore.ErrSubscriptionAlreadyOwned`.
 - Renewing leases and advancing the cursor are handled for you; only return `nil` when your work is durable.
 - Toggle `Active` in the `subscriptions` table to pause a runner without code changes.
+
+### Retries and dead letters
+
+Both runners stop on the first handler error by default. Configure retries
+on `Options` to redeliver the entire batch. For example, the following allows
+three attempts in total and sends failures to an application-provided sink.
+
+```go
+opts := evercore.Options{
+    BatchSize:  1,
+    MaxRetries: 2,
+    RetryDelay: time.Second,
+    DeadLetter: func(ctx context.Context, batch []evercore.SerializedEvent, cause error) error {
+        return saveFailedBatch(ctx, batch, cause)
+    },
+}
+```
+
+A durable cursor advances past a batch only after the handler or dead-letter
+callback returns nil. If retries run out and the callback is absent or fails,
+the runner returns an error and leaves the batch unacknowledged. Cancellation
+interrupts retry waits. Ephemeral runners keep no durable cursor.
+
+Use `BatchSize: 1` to isolate individual failures. With larger batches, make
+both callbacks idempotent by event ID, including when only part of a batch
+succeeded. Persist failed events before acknowledging them. Set the durable
+lease longer than a handler or sink call. The runner renews during retry waits.
 
 ### Ephemeral subscriptions
 

@@ -56,11 +56,13 @@ type EventStoreContext interface {
 
 // Tracks information related to the current event store context.
 type EventStoreContextType struct {
-	capturedEvents EventSlice
-	snapshots      SnapshotSlice
-	Transaction    StorageEngineTxInfo
-	store          ContextOwner
-	context        context.Context
+	pendingEvents     NameIdMap
+	pendingAggregates NameIdMap
+	capturedEvents    EventSlice
+	snapshots         SnapshotSlice
+	Transaction       StorageEngineTxInfo
+	store             ContextOwner
+	context           context.Context
 }
 
 func newEventStoreReadonlyContextType(store ContextOwner, ctx context.Context) *EventStoreContextType {
@@ -78,11 +80,13 @@ func newEventStoreContextType(store ContextOwner,
 	ctx context.Context,
 	transaction StorageEngineTxInfo) *EventStoreContextType {
 	return &EventStoreContextType{
-		capturedEvents: make(EventSlice, 0, 5),
-		snapshots:      make(SnapshotSlice, 0, 5),
-		Transaction:    transaction,
-		store:          store,
-		context:        ctx,
+		capturedEvents:    make(EventSlice, 0, 5),
+		snapshots:         make(SnapshotSlice, 0, 5),
+		Transaction:       transaction,
+		pendingEvents:     make(NameIdMap),
+		pendingAggregates: make(NameIdMap),
+		store:             store,
+		context:           ctx,
 	}
 }
 
@@ -318,7 +322,7 @@ func (etx *EventStoreContextType) ApplyEventTo(
 	agg.SetSequence(newSequence)
 	etx.Publish(&event)
 
-	snapshotFrequency := agg.GetSnapshotFrequency()
+	snapshotFrequency := etx.store.snapshotFrequency(agg)
 	if snapshotFrequency > 0 && newSequence%snapshotFrequency == 0 {
 		snapshotState, err := agg.GetSnapshotState()
 		if err != nil {

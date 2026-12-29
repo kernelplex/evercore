@@ -61,13 +61,13 @@ func RegisterEventDecoder(decoders ...EventDecoder) {
 // Deprecated: Use Registry.DecodeEvent instead.
 func DecodeEvent(ev SerializedEvent) (bool, EventState, error) {
 	if len(eventDecoders) == 0 {
-		panic("No EventDecoders set")
+		return false, nil, decodeError(ev, fmt.Errorf("no event decoders registered"))
 	}
 
 	for _, decoder := range eventDecoders {
 		eventState, err := decoder(ev)
 		if err != nil {
-			return false, nil, err
+			return false, nil, decodeError(ev, err)
 		}
 		if eventState != nil {
 			if _, ok := eventState.(iStateEvent); !ok {
@@ -76,7 +76,7 @@ func DecodeEvent(ev SerializedEvent) (bool, EventState, error) {
 			return true, eventState, nil
 		}
 	}
-	return false, nil, fmt.Errorf("no decoder could handle event type %s", ev.EventType)
+	return false, nil, decodeError(ev, fmt.Errorf("no decoder could handle event type %s", ev.EventType))
 }
 
 // Implement Aggregate interface for StateAggregate
