@@ -25,12 +25,16 @@ func main() {
 
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
-	err := store.WithContext(ctx, func(tx evercore.EventStoreContext) error {
+	request := evercore.WithMetadata(ctx, evercore.EventMetadata{
+		CorrelationID: "request-42", ActorID: "customer-7", Attributes: map[string]string{"channel": "web"},
+	})
+	err := store.WithContext(request, func(tx evercore.EventStoreContext) error {
 		account, err := evercore.Create[Account](tx)
 		if err != nil {
 			return err
 		}
-		return tx.Apply(account, AccountOpened{Email: "alice@example.com"}, evercore.WithReference("signup-42"))
+		return tx.Apply(account, AccountOpened{Email: "alice@example.com"}, evercore.WithReference("signup-42"),
+			evercore.WithEventMetadata(evercore.EventMetadata{CausationID: "signup-command-9"}))
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -55,6 +59,8 @@ func main() {
 	err = store.SubscribeEvent(audit, "audit", evercore.SubscriptionFilter{}, evercore.StartFrom{}, evercore.Options{},
 		func(_ context.Context, event evercore.Event[AccountOpened]) error {
 			fmt.Printf("Event %d (%s), account %d, reference %s, email %s\n", event.ID, event.EventType, event.AggregateID, event.Reference, event.Data.Email)
+			m := event.Metadata
+			fmt.Printf("Request %s, cause %s, actor %s, channel %s\n", m.CorrelationID, m.CausationID, m.ActorID, m.Attributes["channel"])
 			cancelAudit()
 			return nil
 		})

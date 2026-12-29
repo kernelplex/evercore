@@ -124,6 +124,7 @@ func (store *EventStore) SaveState(ctx context.Context, tx StorageEngineTxInfo, 
 }
 
 func (store *EventStore) saveState(ctx context.Context, tx StorageEngineTxInfo, events EventSlice, snapshots SnapshotSlice, pending NameIdMap) error {
+	defaults := contextMetadata(ctx)
 	var storageEvents = make([]StorageEngineEvent, 0, len(events))
 	for _, event := range events {
 		eventTypeId, err := store.resolveType(tx, ctx, event.EventType, store.eventTypeLookup, pending, store.storageEngine.GetEventTypeId)
@@ -142,6 +143,7 @@ func (store *EventStore) saveState(ctx context.Context, tx StorageEngineTxInfo, 
 			State:       event.State,
 			EventTime:   event.EventTime,
 			Reference:   event.Reference,
+			Metadata:    defaults.merge(event.Metadata),
 		}
 		storageEvents = append(storageEvents, storageEvent)
 	}

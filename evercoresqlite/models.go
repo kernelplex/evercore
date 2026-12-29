@@ -7,6 +7,8 @@ package evercoresqlite
 import (
 	"database/sql"
 	"time"
+
+	evercore "github.com/kernelplex/evercore/base"
 )
 
 type Aggregate struct {
@@ -28,6 +30,7 @@ type Event struct {
 	State       string
 	EventTime   time.Time
 	Reference   string
+	Metadata    evercore.EventMetadata
 }
 
 type EventLog struct {

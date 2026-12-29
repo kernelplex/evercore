@@ -7,4 +7,9 @@ sql:
       go:
         package: "evercorepostgres"
         out: "evercorepostgres"
-
+        overrides:
+          - column: "events.metadata"
+            go_type:
+              import: "github.com/kernelplex/evercore/base"
+              package: "evercore"
+              type: "EventMetadata"

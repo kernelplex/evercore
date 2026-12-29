@@ -1,5 +1,5 @@
 // The uri package provides a standard URI format for connecting to an EverCore
-// evnet store. It is meant to handle a lot of the boilerplate around connecting
+// event store. It is meant to handle a lot of the boilerplate around connecting
 // and migrating the database.
 
 package evercoreuri
@@ -39,17 +39,23 @@ func GetStorageEngine(uri string) (evercore.StorageEngine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
-    switch durl.Driver {
-    case "postgres", "pgx":
-        evercorepostgres.MigrateUp(db)
-        return evercorepostgres.NewPostgresStorageEngine(db), nil
+	switch durl.Driver {
+	case "postgres", "pgx":
+		if err := evercorepostgres.MigrateUp(db); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrate event store: %w", err)
+		}
+		return evercorepostgres.NewPostgresStorageEngine(db), nil
 
-    case "sqlite3", "sqlite":
-        evercoresqlite.MigrateUp(db)
-        _, err := db.Exec("PRAGMA journal_mode=WAL;")
-        if err != nil {
-            return nil, fmt.Errorf("failed to set journal mode: %w", err)
-        }
+	case "sqlite3", "sqlite":
+		if err := evercoresqlite.MigrateUp(db); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrate event store: %w", err)
+		}
+		_, err := db.Exec("PRAGMA journal_mode=WAL;")
+		if err != nil {
+			return nil, fmt.Errorf("failed to set journal mode: %w", err)
+		}
 		_, err = db.Exec("PRAGMA synchronous=normal;")
 		if err != nil {
 			return nil, fmt.Errorf("failed to set synchronous mode: %w", err)

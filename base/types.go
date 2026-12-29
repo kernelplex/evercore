@@ -28,6 +28,7 @@ type SerializedEvent struct {
     Sequence    int64
     Reference   string
     EventTime   time.Time
+    Metadata    EventMetadata
 }
 
 // Subscription describes a durable reader over the event log with optional filters
@@ -64,6 +65,7 @@ type StorageEngineEvent struct {
 	State       string
 	EventTime   time.Time
 	Reference   string
+	Metadata    EventMetadata
 }
 
 // Slice of serialized events.

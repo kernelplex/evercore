@@ -9,6 +9,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	evercore "github.com/kernelplex/evercore/base"
 )
 
 const addAggregate = `-- name: AddAggregate :one
@@ -59,14 +61,15 @@ func (q *Queries) AddAggregateWithNaturalKey(ctx context.Context, arg AddAggrega
 
 const addEvent = `-- name: AddEvent :exec
 
-INSERT INTO events (aggregate_id, sequence, event_type_id, state, event_time, reference)
+INSERT INTO events (aggregate_id, sequence, event_type_id, state, event_time, reference, metadata)
 	VALUES(
 		$1, 
 		$2,
 		$3, 
 		$4,
 		$5,
-		$6
+		$6,
+		$7
 	)
 `
 
@@ -77,6 +80,7 @@ type AddEventParams struct {
 	State       string
 	EventTime   time.Time
 	Reference   string
+	Metadata    evercore.EventMetadata
 }
 
 // Event Queries
@@ -88,6 +92,7 @@ func (q *Queries) AddEvent(ctx context.Context, arg AddEventParams) error {
 		arg.State,
 		arg.EventTime,
 		arg.Reference,
+		arg.Metadata,
 	)
 	return err
 }
@@ -306,7 +311,7 @@ func (q *Queries) GetEventTypes(ctx context.Context) ([]EventType, error) {
 }
 
 const getEventsForAggregate = `-- name: GetEventsForAggregate :many
-SELECT e.id, sequence, et.name event_type, state, event_time, reference
+SELECT e.id, sequence, et.name event_type, state, event_time, reference, e.metadata
 FROM events e
 JOIN event_types AS et ON e.event_type_id = et.id
 WHERE e.aggregate_id = $1 AND sequence > $2 
@@ -325,6 +330,7 @@ type GetEventsForAggregateRow struct {
 	State     string
 	EventTime time.Time
 	Reference string
+	Metadata  evercore.EventMetadata
 }
 
 func (q *Queries) GetEventsForAggregate(ctx context.Context, arg GetEventsForAggregateParams) ([]GetEventsForAggregateRow, error) {
@@ -343,6 +349,7 @@ func (q *Queries) GetEventsForAggregate(ctx context.Context, arg GetEventsForAgg
 			&i.State,
 			&i.EventTime,
 			&i.Reference,
+			&i.Metadata,
 		); err != nil {
 			return nil, err
 		}

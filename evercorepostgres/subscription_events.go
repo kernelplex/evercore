@@ -33,7 +33,7 @@ func (s *PostgresStorageEngine) GetEventsForSubscription(tx evercore.StorageEngi
 		}
 	}
 
-	q := `SELECT e.id, e.aggregate_id, e.sequence, et.name, e.event_time, e.state, e.reference
+	q := `SELECT e.id, e.aggregate_id, e.sequence, et.name, e.event_time, e.state, e.reference, e.metadata
           FROM events e
           JOIN aggregates a ON a.id = e.aggregate_id
           JOIN event_types et ON et.id = e.event_type_id
@@ -73,7 +73,7 @@ func (s *PostgresStorageEngine) GetEventsForSubscription(tx evercore.StorageEngi
 	results := make([]evercore.SerializedEvent, 0, limit)
 	for rows.Next() {
 		var event evercore.SerializedEvent
-		if err := rows.Scan(&event.EventID, &event.AggregateId, &event.Sequence, &event.EventType, &event.EventTime, &event.State, &event.Reference); err != nil {
+		if err := rows.Scan(&event.EventID, &event.AggregateId, &event.Sequence, &event.EventType, &event.EventTime, &event.State, &event.Reference, &event.Metadata); err != nil {
 			return nil, WrapError("failed to scan subscription event", err)
 		}
 		results = append(results, event)

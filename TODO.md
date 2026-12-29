@@ -1,6 +1,6 @@
 # Evercore roadmap
 
-Items **1 through 5** are complete. Next up is **6**, event metadata. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
+Items **1 through 7** are complete. Next up is **8**, the order management example. The examples below sketch proposed APIs. Check the current interfaces and tests before implementing each item.
 
 Evercore already has a generic registry, optional code generation, and generic `store.InContext` and `store.InReadonlyContext` methods. Preserve these workflows and the ability to replay existing event streams.
 
@@ -103,10 +103,12 @@ evercore.RegisterUpcaster[UserCreatedV1, UserCreatedV2](
 
 ## 6. Event metadata
 
-- [ ] Add correlation ID, causation ID, actor ID, and optional string attributes.
-- [ ] Inherit metadata from the request context and define precedence for event-specific overrides.
-- [ ] Persist and retrieve metadata across all storage engines. Plan SQLite and PostgreSQL migrations that preserve historical events.
-- [ ] Expose metadata to subscribers and verify isolation between requests.
+See [metadata and migration guidance](README.md#event-metadata) and the [typed subscription example](examples/typed_subscription_example/main.go).
+
+- [x] Add correlation ID, causation ID, actor ID, and optional string attributes.
+- [x] Inherit metadata from the request context and define precedence for event-specific overrides.
+- [x] Persist and retrieve metadata across all storage engines. Plan SQLite and PostgreSQL migrations that preserve historical events.
+- [x] Expose metadata to subscribers and verify isolation between requests.
 
 ```go
 ctx = evercore.WithMetadata(ctx, evercore.EventMetadata{
@@ -117,10 +119,12 @@ ctx = evercore.WithMetadata(ctx, evercore.EventMetadata{
 
 ## 7. Custom aggregate application
 
-- [ ] Retain automatic matching-field updates for simple `StateAggregate[T]` use cases.
-- [ ] Provide a small hook for explicit event handling without reimplementing the full aggregate interface.
-- [ ] Define how custom handling interacts with automatic updates and unknown event types.
-- [ ] Verify that applying events live and replaying the same stream produce identical state.
+See the [handler rules](README.md#custom-aggregate-application) and [inventory example](examples/custom_aggregate_example/main.go).
+
+- [x] Retain automatic matching-field updates for simple `StateAggregate[T]` use cases.
+- [x] Provide a small hook for explicit event handling without reimplementing the full aggregate interface.
+- [x] Define how custom handling interacts with automatic updates and unknown event types.
+- [x] Verify that applying events live and replaying the same stream produce identical state.
 
 ## 8. Complete order management example
 

@@ -15,24 +15,19 @@ var ErrEventStateIsNotAStateEvent = ErrorMessage("Event state is not a StateEven
 
 type ApplyFunc func(eventState EventState, eventTime time.Time, reference string) error
 
-// StateAggregate can be used for aggregates that contain simple state.
-// It provides common aggregate functionality and handles state management.
-//
-// HandleOtherEvents is an optional function that can be set to handle events
-// that don't implement iStateEvent. When an event is applied that isn't a StateEvent,
-// this function will be called if set. If not set, such events will return ErrEventStateIsNotAStateEvent.
-//
-// Example usage:
-//
-//	aggregate.HandleOtherEvents = func(eventState EventState, eventTime time.Time, reference string) error {
-//	    switch event := eventState.(type) {
-//	    case SetActiveEvent:
-//	        aggregate.State.Active = event.Active
-//	        return nil
-//	    default:
-//	        return fmt.Errorf("unknown event type %s", event.GetEventType())
-//	    }
-//	}
+// StateEventHandler is an optional hook on *T in StateAggregate[T].
+// HandleEvent receives the unwrapped state payload or the custom event itself.
+// Return true to replace automatic field copying, or false to use the default
+// behavior. An error stops application regardless of the handled flag.
+// Only mutate state when handling the event successfully. The method runs
+// during replay too, so it must be deterministic and free of external effects.
+type StateEventHandler interface {
+	HandleEvent(event any, eventTime time.Time, reference string) (handled bool, err error)
+}
+
+// StateAggregate manages identity, sequence, snapshots and state updates.
+// By default, state events copy matching fields into State. Implement
+// StateEventHandler on the state type to handle selected events explicitly.
 type StateAggregate[T any] struct {
 	Id            int64
 	State         T
@@ -116,15 +111,24 @@ func (t *StateAggregate[T]) GetSnapshotFrequency() int64 {
 
 type ErrorMessage string
 
-// ApplyEventState applies an event state to the aggregate
+// ApplyEventState calls the optional handler before copying fields. Unhandled custom
+// events return ErrEventStateIsNotAStateEvent.
 func (t *StateAggregate[T]) ApplyEventState(eventState EventState, eventTime time.Time, reference string) error {
-	var stateValue any
-	value, ok := eventState.(iStateEvent)
-	if ok {
-		stateValue = value.GetState()
-		return CopyFields(stateValue, &t.State)
+	var payload any = eventState
+	wrapped, isState := eventState.(iStateEvent)
+	if isState {
+		payload = wrapped.GetState()
 	}
-	return ErrEventStateIsNotAStateEvent
+	if handler, ok := any(&t.State).(StateEventHandler); ok {
+		handled, err := handler.HandleEvent(payload, eventTime, reference)
+		if err != nil || handled {
+			return err
+		}
+	}
+	if !isState {
+		return ErrEventStateIsNotAStateEvent
+	}
+	return CopyFields(payload, &t.State)
 }
 
 // GetSnapshotState gets the snapshot state

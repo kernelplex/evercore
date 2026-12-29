@@ -92,7 +92,9 @@ func newEventStoreContextType(store ContextOwner,
 
 // Publishes an event for storage once the context completes.
 func (ctx *EventStoreContextType) Publish(event *SerializedEvent) {
-	ctx.capturedEvents = append(ctx.capturedEvents, *event)
+	captured := *event
+	captured.Metadata = event.Metadata.clone()
+	ctx.capturedEvents = append(ctx.capturedEvents, captured)
 }
 
 // Adds a new aggregate stream and returns the resulting id.
@@ -295,6 +297,10 @@ func (etx *EventStoreContextType) ApplyEventTo(
 	eventState EventState,
 	time time.Time,
 	reference string) error {
+	return etx.applyEvent(agg, eventState, applyOptions{eventTime: time, reference: reference})
+}
+
+func (etx *EventStoreContextType) applyEvent(agg Aggregate, eventState EventState, opts applyOptions) error {
 	var name string
 	r := etx.registryFor(agg)
 	if r != nil {
@@ -303,7 +309,7 @@ func (etx *EventStoreContextType) ApplyEventTo(
 			return fmt.Errorf("unregistered event %T", eventState)
 		}
 	}
-	err := agg.ApplyEventState(eventState, time, reference)
+	err := agg.ApplyEventState(eventState, opts.eventTime, opts.reference)
 	if err != nil {
 		return err
 	}
@@ -316,8 +322,9 @@ func (etx *EventStoreContextType) ApplyEventTo(
 		EventType:   name,
 		State:       eventState.Serialize(),
 		Sequence:    newSequence,
-		Reference:   reference,
-		EventTime:   time,
+		Reference:   opts.reference,
+		EventTime:   opts.eventTime,
+		Metadata:    opts.metadata,
 	}
 	agg.SetSequence(newSequence)
 	etx.Publish(&event)

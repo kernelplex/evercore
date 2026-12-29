@@ -3,6 +3,7 @@ package evercoreenginetests
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -19,7 +20,16 @@ func (s *StorageEngineTestSuite) typedSubscriptions(t *testing.T) {
 	const name = "typed-balances"
 	key := "typed-main"
 	at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
-	id, err := store.InContext(ctx, func(tx evercore.EventStoreContext) (int64, error) {
+	defaults := evercore.EventMetadata{
+		CorrelationID: "checkout-12", ActorID: "customer", CausationID: "cart-9",
+		Attributes: map[string]string{"channel": "web", "locale": "fr-CA"},
+	}
+	override := evercore.EventMetadata{ActorID: "worker", Attributes: map[string]string{"channel": "queue"}}
+	expected := []evercore.EventMetadata{
+		{CorrelationID: "checkout-12", ActorID: "worker", CausationID: "cart-9", Attributes: map[string]string{"channel": "queue", "locale": "fr-CA"}},
+		defaults,
+	}
+	id, err := store.InContext(evercore.WithMetadata(ctx, defaults), func(tx evercore.EventStoreContext) (int64, error) {
 		other, err := evercore.CreateWithKey[ledger](tx, "typed-other")
 		if err != nil {
 			return 0, err
@@ -31,15 +41,26 @@ func (s *StorageEngineTestSuite) typedSubscriptions(t *testing.T) {
 		if err != nil {
 			return 0, err
 		}
-		for i := 1; i <= 2; i++ {
-			if err := tx.Apply(a, balanceChanged{i}, evercore.WithReference("checkout"), evercore.WithEventTime(at)); err != nil {
-				return 0, err
-			}
+		if err := tx.Apply(a, balanceChanged{1}, evercore.WithReference("checkout"), evercore.WithEventTime(at), evercore.WithEventMetadata(override)); err != nil {
+			return 0, err
+		}
+		if err := tx.ApplyEventTo(a, evercore.NewStateEvent(balanceChanged{2}), at, "checkout"); err != nil {
+			return 0, err
 		}
 		return a.GetId(), nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	events, err := s.iut.GetEventsForAggregate(nil, ctx, id, 0)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("load events: %v %v", events, err)
+	}
+	for i, event := range events {
+		if !reflect.DeepEqual(event.Metadata, expected[i]) {
+			t.Fatalf("stored metadata %d: %+v", i, event.Metadata)
+		}
+		event.Metadata.Attributes["channel"] = "changed by reader"
 	}
 	filter := evercore.SubscriptionFilter{AggregateKey: &key, AggregateType: "ledgerState"}
 	failure := errors.New("handler failed")
@@ -48,6 +69,9 @@ func (s *StorageEngineTestSuite) typedSubscriptions(t *testing.T) {
 		ids = append(ids, event.ID)
 		if event.ID <= 0 || event.AggregateID != id || event.Sequence != int64(len(ids)) || event.Data.Balance != len(ids) || event.EventType != "balance.changed.v2" || event.Reference != "checkout" || !event.Timestamp.Equal(at) {
 			t.Fatalf("wrong event: %+v", event)
+		}
+		if !reflect.DeepEqual(event.Metadata, expected[len(ids)-1]) {
+			t.Fatalf("typed metadata: %+v", event.Metadata)
 		}
 		if len(ids) == 2 {
 			return failure

@@ -320,6 +320,7 @@ func (engine *MemoryStorageEngine) GetEventsForAggregate(tx StorageEngineTxInfo,
 				State:       storageEvent.State,
 				Reference:   storageEvent.Reference,
 				EventTime:   storageEvent.EventTime,
+				Metadata:    storageEvent.Metadata.clone(),
 			}
 			aggregateEvents = append(aggregateEvents, event)
 		}
@@ -351,7 +352,10 @@ func (engine *MemoryStorageEngine) WriteState(tx StorageEngineTxInfo, ctx contex
 			return sequenceConflict(old)
 		}
 	}
-	store.CapturedEvents = append(store.CapturedEvents, events...)
+	for _, event := range events {
+		event.Metadata = event.Metadata.clone()
+		store.CapturedEvents = append(store.CapturedEvents, event)
+	}
 	store.CapturedSnapshots = append(store.CapturedSnapshots, snapshot...)
 	return nil
 }
@@ -555,6 +559,7 @@ func (engine *MemoryStorageEngine) GetEventsForSubscription(tx StorageEngineTxIn
 			Sequence:    e.Sequence,
 			Reference:   e.Reference,
 			EventTime:   e.EventTime,
+			Metadata:    e.Metadata.clone(),
 		})
 		if len(results) >= limit {
 			break

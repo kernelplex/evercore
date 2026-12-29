@@ -257,6 +257,9 @@ func (o Options) deliver(ctx context.Context, batch []SerializedEvent, handler f
 		events := batch
 		if o.MaxRetries > 0 || o.DeadLetter != nil {
 			events = slices.Clone(batch)
+			for i := range events {
+				events[i].Metadata = batch[i].Metadata.clone()
+			}
 		}
 		cause := handler(ctx, events)
 		if cause == nil {

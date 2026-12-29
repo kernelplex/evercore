@@ -332,6 +332,7 @@ func (s *PostgresStorageEngine) GetEventsForAggregate(tx evercore.StorageEngineT
 			EventType:   eventRow.EventType,
 			Sequence:    eventRow.Sequence,
 			Reference:   eventRow.Reference,
+			Metadata:    eventRow.Metadata,
 			State:       eventRow.State,
 			EventTime:   eventRow.EventTime,
 		}
@@ -354,6 +355,7 @@ func (s *PostgresStorageEngine) WriteState(tx evercore.StorageEngineTxInfo, ctx 
 			State:       event.State,
 			EventTime:   event.EventTime,
 			Reference:   event.Reference,
+			Metadata:    event.Metadata,
 		}
 
 		err := queries.AddEvent(ctx, addEventParams)
