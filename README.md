@@ -87,18 +87,47 @@ return only an error, use `WithContext` or `WithReadonlyContext`.
 
 ## Runnable examples
 
-Run these from the repository root. Each demo exits on its own and uses
-in-memory storage by default. Leave `EVERCORE_DSN` unset for the cache demo
+Run these from the repository root. Each demo exits on its own. The orders demo uses a temporary SQLite file.
+The other demos use in-memory storage by default. Leave `EVERCORE_DSN` unset for the cache demo
 unless you want it to write sample data to a separate test database.
 
 | Command | What to look for |
 | --- | --- |
+| `go run ./examples/orders` | [Follow two orders](#order-management-example) through a SQLite restart, replay, and projection. |
 | `go run ./examples/user_example` | Create a user, update by email, and reload by ID in SQLite. |
 | `go run ./examples/custom_aggregate_example` | Combine automatic label updates with a running inventory total and replay the stream. |
 | `go run ./examples/typed_subscription_example` | Two durable handlers read the same event, one with metadata. |
 | `go run ./examples/subscription_example` | Read raw JSON for the two shipped orders in a filtered batch. |
 | `go run ./examples/ephemeral_subscription_example` | Rebuild a cache from creates, an update, and a deletion. |
 | `go run ./examples/upcasting_example` | Read V1 and V2 records through a single V2 handler. |
+
+## Order management example
+
+Run the [orders application](examples/orders/main.go) and its tests from the
+repository root. Each run creates and removes its own SQLite database.
+
+```bash
+go run ./examples/orders
+go test ./examples/orders
+```
+
+1. Alice places an order under the original schema. The notification subscriber
+   prints `placed`, saves its cursor, and the application closes the store.
+2. The application reopens the database with snapshot version 2. Replay skips
+   the old snapshot and [upcasts](examples/orders/order.go) Alice’s original
+   event to include USD. A competing payment from a stale copy fails with
+   `ErrConcurrencyConflict`. Reloading the paid order allows shipping.
+3. Notifications resume at `paid`, followed by `shipped`. Reloading restores
+   the payment snapshot at sequence 3 and replays shipping at sequence 4.
+4. Bob’s validated placement command writes two events in one transaction.
+   The [summary projection](examples/orders/projection.go) reads both event
+   versions from the beginning and prints Alice’s shipped USD 25.00 order
+   and Bob’s newly placed USD 12.00 order.
+
+The demo stops the durable subscriber after each notification. Delivery is
+at least once, so a real notification service should deduplicate by event ID.
+The in-memory summary uses an independent ephemeral subscription and rebuilds
+on each run.
 
 ## Migrating an existing application
 
