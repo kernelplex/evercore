@@ -1,0 +1,120 @@
+<!--
+Copy this file to AGENTS.md in the application that uses Evercore, or merge
+the relevant sections into an existing guide. Replace bracketed placeholders,
+check commands against your project, and remove this comment. This sample
+targets Evercore v0.0.45. Update the reference links when upgrading.
+-->
+
+# Agent guide for [application name]
+
+[Describe who uses this application, what it does, and the business rules
+that matter most. Identify which features use event sourcing.]
+
+## Working in this repository
+
+| Task | Command or location |
+| --- | --- |
+| Set up local dependencies | [setup command and required Go version] |
+| Run the application | [development command] |
+| Run unit tests | [unit test command] |
+| Run integration tests | [command and disposable database setup] |
+| Format and lint | [commands] |
+| Configure the event store and registry | [path and storage engine] |
+| Find domain commands, aggregates, and events | [package paths] |
+| Find projections and subscribers | [package paths] |
+| Apply database migrations | [migration path and command] |
+
+Use [local configuration instructions] for credentials. Keep secrets out of
+source control, event payloads, metadata, and test fixtures.
+
+## Evercore references
+
+Check the dependency selected by this application's Go module before changing
+event-sourced code. Run these commands from the module directory.
+
+```sh
+go list -m github.com/kernelplex/evercore
+go list -f '{{.Dir}}' github.com/kernelplex/evercore/base
+go doc github.com/kernelplex/evercore/base.EventStore
+```
+
+Import `github.com/kernelplex/evercore/base` as `evercore`. Use the installed
+source to verify signatures and behavior, especially if a workspace or
+`replace` directive selects a local checkout.
+
+- [Evercore v0.0.45 documentation](https://github.com/kernelplex/evercore/blob/v0.0.45/README.md)
+- [Orders reference application](https://github.com/kernelplex/evercore/tree/v0.0.45/examples/orders)
+- [Custom state updates](https://github.com/kernelplex/evercore/tree/v0.0.45/examples/custom_aggregate_example)
+
+## Domain decisions
+
+[Replace the example row with one row per aggregate. Record the rules that
+must hold even when two requests arrive at the same time.]
+
+| Aggregate | Identity | Commands and rules | Read model |
+| --- | --- | --- | --- |
+| Order | External order number | Pay once. Ship only after payment. | Order summary |
+
+Follow [existing feature or package] when adding a command. Identify which
+aggregate owns the decision. Use its current state to enforce business rules.
+Projections may lag behind committed events.
+
+## Writing commands
+
+1. Validate the input. Pass the request context through to the transaction.
+   Use `evercore.WithMetadata` for trusted actor and correlation IDs.
+2. Use `store.InContext` for writes that return a result or `store.WithContext`
+   for writes that return only an error. Use `evercore.Create[T](tx)` or
+   `evercore.Load[T](tx, id)` inside the transaction.
+3. Check the business rules against the loaded state. Apply each resulting
+   event with `tx.Apply` in the same transaction. Return errors immediately.
+4. Check the outer transaction error before using the result. Commit can
+   fail after the callback succeeds. Discard instances from failed writes.
+5. Detect conflicts with `errors.Is(err, evercore.ErrConcurrencyConflict)`.
+   Follow [application conflict policy]. If retrying is safe, reload in a
+   fresh transaction and recheck the rules before applying new events.
+
+Use `store.InReadonlyContext` or `store.WithReadonlyContext` for read-only
+aggregate access. Keep external side effects out of transaction callbacks.
+
+## Events and replay
+
+- Configure an explicit registry at startup. Register aggregates and use
+  `evercore.RegisterStateEventAs[T]` for stable names such as `order.paid.v1`.
+  Validate the registry before calling `store.SetRegistry`, which freezes it.
+- Name events as past-tense facts. Capture values needed for replay when the
+  command executes. Avoid clock reads, randomness, and I/O during replay.
+- Embed `evercore.StateAggregate[T]` for matching-field updates. For custom
+  transitions, implement `evercore.StateEventHandler` on the state pointer.
+  Return `true, nil` after handling an event or `false, nil` to allow automatic
+  copying for a state event. Validate before mutating state.
+- Preserve historical payloads and persisted names. For incompatible schema
+  changes, register a new version and an upcaster. Add a replay fixture using
+  the old serialized format.
+- Treat snapshots as disposable. Follow [snapshot policy] and bump the
+  snapshot version when older snapshots can no longer restore correct state.
+
+## Projections and side effects
+
+- Use a stable, unique name per durable consumer. Changing the name creates
+  a separate cursor. Use `store.SubscribeEvent` when the handler needs the
+  event ID or metadata.
+- Expect duplicate delivery. Persist projection changes before returning
+  success. Make retries safe, for example by recording processed event IDs
+  in the same transaction as the projection update.
+- For external notifications, use [provider idempotency key or outbox
+  strategy]. Keep notification delivery separate from projection rebuilds.
+- Follow [rebuild procedure] to recreate a read model from historical events.
+
+## Verification before handing off changes
+
+Choose checks relevant to the change and report what ran and what remains
+untested.
+
+- Test accepted and rejected commands, emitted events, and resulting state.
+- Compare live state with full replay and snapshot-plus-replay.
+- Verify rollback and competing writes against the application's storage engine.
+- Test duplicate delivery, handler failure, and restart from a saved cursor.
+- When changing event formats, verify old streams still load and projections
+  rebuild correctly.
+- Document any migration, deployment ordering, or recovery steps.
